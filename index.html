@@ -1,0 +1,131 @@
+<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#141414">
+<title>Тарелка</title>
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<div class="app">
+
+  <!-- Сегодня -->
+  <section id="screen-day" class="screen" aria-label="День">
+    <header class="day-head">
+      <button class="icon-btn" id="prev-day" aria-label="Предыдущий день">‹</button>
+      <div class="day-title">
+        <h1 id="day-name">Сегодня</h1>
+        <button class="link-btn" id="to-today" hidden>Вернуться к сегодня</button>
+      </div>
+      <button class="icon-btn" id="next-day" aria-label="Следующий день">›</button>
+    </header>
+
+    <div class="day-grid">
+      <div class="totals" aria-live="polite">
+        <div class="meter" id="meter-kcal">
+          <div class="meter-row">
+            <span class="meter-name">Калории</span>
+            <span class="meter-val"><b id="kcal-eaten">0</b> из <span id="kcal-goal">2 200</span> ккал</span>
+          </div>
+          <div class="bar-line"><span class="sprite" data-sprite="catHungry" title="Голодный котик"></span><div class="bar"><div class="bar-fill" id="kcal-fill"></div></div><span class="sprite" data-sprite="catFull" title="Сытый котик"></span></div>
+          <div class="meter-left" id="kcal-left">осталось 2 200 ккал</div>
+        </div>
+        <div class="meter" id="meter-protein">
+          <div class="meter-row">
+            <span class="meter-name">Белок</span>
+            <span class="meter-val"><b id="protein-eaten">0</b> из <span id="protein-goal">140</span> г</span>
+          </div>
+          <div class="bar-line"><span class="sprite" data-sprite="fishBone" title="Рыбий скелетик"></span><div class="bar"><div class="bar-fill" id="protein-fill"></div></div><span class="sprite" data-sprite="fish" title="Целая рыбка"></span></div>
+          <div class="meter-left" id="protein-left">осталось 140 г</div>
+        </div>
+      </div>
+
+      <div class="meals-col">
+        <div id="meals"></div>
+
+        <section class="week" aria-labelledby="week-title">
+          <div class="week-head">
+            <h2 id="week-title">Неделя</h2>
+            <span id="week-avg" class="muted"></span>
+          </div>
+          <div class="week-bars" id="week-bars"></div>
+        </section>
+      </div>
+    </div>
+  </section>
+
+  <!-- Продукты -->
+  <section id="screen-products" class="screen" hidden aria-label="Продукты">
+    <header class="page-head">
+      <h1>Мои продукты</h1>
+      <button class="btn btn-primary" id="new-product-top">Добавить продукт</button>
+    </header>
+    <input class="search" id="products-search" type="search" placeholder="Найти продукт" autocomplete="off">
+    <ul class="list" id="products-list"></ul>
+  </section>
+
+  <!-- Блюда -->
+  <section id="screen-dishes" class="screen" hidden aria-label="Блюда">
+    <header class="page-head">
+      <h1>Мои блюда</h1>
+      <button class="btn btn-primary" id="new-dish-top">Собрать блюдо</button>
+    </header>
+    <ul class="list" id="dishes-list"></ul>
+    <p class="hint" id="dishes-hint" style="margin-top:12px">Нажмите на блюдо, чтобы поправить состав или вес.</p>
+    <div class="empty" id="dishes-empty"><b>Блюд пока нет</b>Соберите блюдо из ингредиентов: укажите, что и сколько положили, и вес готового блюда. Потом его можно добавлять в приёмы пищи кнопкой «Блюдо».</div>
+  </section>
+
+  <!-- Настройки -->
+  <section id="screen-settings" class="screen" hidden aria-label="Настройки">
+    <header class="page-head"><h1>Настройки</h1></header>
+
+    <form class="panel" id="goals-form">
+      <h2>Цель на день</h2>
+      <label class="field">
+        <span>Калории, ккал</span>
+        <input type="number" inputmode="numeric" id="goal-kcal" min="500" max="10000" step="10" required>
+      </label>
+      <label class="field">
+        <span>Белок, г</span>
+        <input type="number" inputmode="numeric" id="goal-protein" min="10" max="500" step="1" required>
+      </label>
+      <button class="btn btn-primary" type="submit">Сохранить цель</button>
+    </form>
+
+    <div class="panel">
+      <h2>Копия данных</h2>
+      <p class="muted">Данные хранятся только в этом браузере. Время от времени скачивайте копию: из неё всё можно вернуть на этом или другом устройстве.</p>
+      <div class="row-btns">
+        <button class="btn" id="export-btn">Скачать копию данных</button>
+        <button class="btn" id="import-btn">Загрузить копию</button>
+      </div>
+      <input type="file" id="import-file" accept="application/json,.json" hidden>
+    </div>
+  </section>
+
+  <nav class="tabs" aria-label="Разделы">
+    <button class="tab is-active" data-screen="day">Сегодня</button>
+    <button class="tab" data-screen="products">Продукты</button>
+    <button class="tab" data-screen="dishes">Блюда</button>
+    <button class="tab" data-screen="settings">Настройки</button>
+  </nav>
+</div>
+
+<!-- Выезжающая панель -->
+<div class="sheet-backdrop" id="sheet-backdrop" hidden></div>
+<div class="sheet" id="sheet" role="dialog" aria-modal="true" aria-labelledby="sheet-title" hidden>
+  <div class="sheet-grip" aria-hidden="true"></div>
+  <header class="sheet-head">
+    <h2 id="sheet-title"></h2>
+    <button class="icon-btn" id="sheet-close" aria-label="Закрыть">✕</button>
+  </header>
+  <div class="sheet-body" id="sheet-body"></div>
+</div>
+
+<div class="toast" id="toast" role="status" aria-live="polite"></div>
+
+<script src="spravochnik.js"></script>
+<script src="app.js"></script>
+</body>
+</html>

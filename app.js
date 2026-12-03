@@ -1,0 +1,1176 @@
+/* Тарелка — подсчёт калорий и белка.
+   Все данные хранятся только в этом браузере (localStorage).
+   В интернет уходят только цифры штрихкода — в открытую базу Open Food Facts. */
+'use strict';
+
+const STORE_KEY = 'tarelka.v1';
+const MEALS = [
+  { id: 'breakfast', name: 'Завтрак',  to: 'в завтрак', color: 'var(--breakfast)' },
+  { id: 'lunch',     name: 'Обед',     to: 'в обед',    color: 'var(--lunch)' },
+  { id: 'dinner',    name: 'Ужин',     to: 'в ужин',    color: 'var(--dinner)' },
+  { id: 'snack',     name: 'Перекус',  to: 'в перекус', color: 'var(--snack)' },
+];
+const MEAL = Object.fromEntries(MEALS.map(m => [m.id, m]));
+
+/* Справочник средних значений — в файле spravochnik.js (подключается перед этим файлом). */
+const AVERAGES = (window.SPRAVOCHNIK || []).map(([name, kcal, protein, portion, unit, also]) => ({ name, kcal, protein, portion, unit: unit || 'шт', also: also || '', avg: true }));
+
+/* ---------- данные ---------- */
+function emptyState() {
+  return { version: 1, goals: { kcal: 2200, protein: 140 }, products: [], entries: {}, recent: [] };
+}
+function load() {
+  try {
+    const raw = localStorage.getItem(STORE_KEY);
+    if (!raw) return emptyState();
+    return normalize(JSON.parse(raw));
+  } catch (e) {
+    console.warn('Не удалось прочитать данные', e);
+    return emptyState();
+  }
+}
+function normalize(d) {
+  const s = emptyState();
+  if (!d || typeof d !== 'object') throw new Error('Это не копия Тарелки');
+  if (!Array.isArray(d.products) || typeof d.entries !== 'object' || d.entries === null) throw new Error('Это не копия Тарелки');
+  s.goals.kcal = num(d.goals && d.goals.kcal) || s.goals.kcal;
+  s.goals.protein = num(d.goals && d.goals.protein) || s.goals.protein;
+  s.products = d.products.filter(p => p && p.id && p.name).map(p => ({
+    id: String(p.id), name: String(p.name), kcal: num(p.kcal) || 0, protein: num(p.protein) || 0,
+    portion: num(p.portion) || null, unit: p.unit ? String(p.unit) : 'шт',
+    barcode: p.barcode ? String(p.barcode) : '', avg: !!p.avg,
+    ...(p.dish ? {
+      dish: true, dishWeight: num(p.dishWeight) || null,
+      ingredients: Array.isArray(p.ingredients) ? p.ingredients.filter(x => x && x.name).map(x => ({
+        name: String(x.name), kcal: num(x.kcal) || 0, protein: num(x.protein) || 0, grams: num(x.grams) || 0,
+      })) : [],
+    } : {}),
+  }));
+  for (const [day, list] of Object.entries(d.entries)) {
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(day) || !Array.isArray(list)) continue;
+    s.entries[day] = list.filter(e => e && e.id && MEAL[e.meal]).map(e => ({
+      id: String(e.id), meal: e.meal, productId: e.productId ? String(e.productId) : '',
+      name: String(e.name || 'Без названия'), kcal: num(e.kcal) || 0, protein: num(e.protein) || 0,
+      grams: num(e.grams) || 0, avg: !!e.avg, dish: !!e.dish,
+    }));
+  }
+  s.recent = Array.isArray(d.recent) ? d.recent.map(String) : [];
+  return s;
+}
+let state = load();
+function save() { localStorage.setItem(STORE_KEY, JSON.stringify(state)); }
+
+/* ---------- мелочи ---------- */
+function num(v) {
+  if (v === null || v === undefined || v === '') return NaN;
+  const n = parseFloat(String(v).replace(',', '.').replace(/\s/g, ''));
+  return Number.isFinite(n) ? n : NaN;
+}
+const fmt = n => Math.round(n).toLocaleString('ru-RU');
+const fmt1 = n => (Math.round(n * 10) / 10).toLocaleString('ru-RU');
+const inputNum = v => (v === undefined || v === null || v === '' || Number.isNaN(v)) ? '' : String(Math.round(v * 10) / 10).replace('.', ',');
+const uid = () => Date.now().toString(36) + Math.random().toString(36).slice(2, 7);
+const norm = s => String(s).toLowerCase().replace(/ё/g, 'е').replace(/\s+/g, ' ').trim();
+const $ = sel => document.querySelector(sel);
+function h(tag, attrs = {}, ...kids) {
+  const el = document.createElement(tag);
+  for (const [k, v] of Object.entries(attrs)) {
+    if (v === false || v === null || v === undefined) continue;
+    if (k === 'class') el.className = v;
+    else if (k === 'style') el.style.cssText = v;
+    else if (k.startsWith('on')) el.addEventListener(k.slice(2), v);
+    else el.setAttribute(k, v === true ? '' : v);
+  }
+  for (const kid of kids.flat()) {
+    if (kid === null || kid === undefined || kid === false) continue;
+    el.append(kid instanceof Node ? kid : document.createTextNode(String(kid)));
+  }
+  return el;
+}
+function dayKey(d) {
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+}
+function fromKey(k) { const [y, m, d] = k.split('-').map(Number); return new Date(y, m - 1, d); }
+function addDays(k, n) { const d = fromKey(k); d.setDate(d.getDate() + n); return dayKey(d); }
+const todayKey = () => dayKey(new Date());
+function dayTitle(k) {
+  const t = todayKey();
+  if (k === t) return 'Сегодня';
+  if (k === addDays(t, -1)) return 'Вчера';
+  const s = fromKey(k).toLocaleDateString('ru-RU', { weekday: 'long', day: 'numeric', month: 'long' });
+  return s.charAt(0).toUpperCase() + s.slice(1);
+}
+const portionCalc = (p, grams) => ({ kcal: p.kcal * grams / 100, protein: p.protein * grams / 100 });
+const calcText = (per100, grams) => {
+  if (!(grams > 0)) return 'Впишите, сколько граммов съели';
+  if (!(per100.kcal >= 0) || !(per100.protein >= 0)) return 'Впишите ккал и белок на 100 г';
+  const c = portionCalc(per100, grams);
+  return `${fmt(c.kcal)} ккал, белок ${fmt1(c.protein)} г`;
+};
+function dayTotals(k) {
+  const list = state.entries[k] || [];
+  const byMeal = Object.fromEntries(MEALS.map(m => [m.id, { kcal: 0, protein: 0 }]));
+  let kcal = 0, protein = 0;
+  for (const e of list) {
+    const c = portionCalc(e, e.grams);
+    byMeal[e.meal].kcal += c.kcal; byMeal[e.meal].protein += c.protein;
+    kcal += c.kcal; protein += c.protein;
+  }
+  return { kcal, protein, byMeal, count: list.length };
+}
+let toastTimer;
+function toast(msg, action) {
+  const t = $('#toast');
+  t.replaceChildren(h('span', {}, msg));
+  if (action) {
+    t.append(h('button', { class: 'toast-btn', onclick: () => { clearTimeout(toastTimer); t.classList.remove('is-on'); action.run(); } }, action.label));
+  }
+  t.classList.add('is-on');
+  t.classList.toggle('has-action', !!action);
+  clearTimeout(toastTimer); toastTimer = setTimeout(() => t.classList.remove('is-on'), action ? 6000 : 2200);
+}
+
+/* ---------- пиксельные картинки 16×16 ----------
+   Каждая строка — ряд пикселей: o — оранжевый, d — тёмно-оранжевый, e — тёмный,
+   w — светлый, g — серый, p — розовый, точка — пусто. */
+const PIXEL_COLORS = { o: '#FF8A00', d: '#B85C00', e: '#141414', w: '#EDE6DA', g: '#9A9286', p: '#FF8FA3' };
+const SPRITES = {
+  // голодный котик с большими глазами мечтает о рыбке
+  catHungry: [
+    '................',
+    '...........www.w',
+    '..........wewwww',
+    '...........www.w',
+    '................',
+    '.oo......oo.....',
+    '.ooo....ooo.....',
+    '.ooodoodooo.....',
+    'oooooooooooo....',
+    'ooweooooweoo....',
+    'ooeeooooeeoo....',
+    'oooooppooooo....',
+    'oooooeeooooo....',
+    '.ooooeeoooo.....',
+    '..oooooooo......',
+    '................',
+  ],
+  // сытый круглый котик, довольные глаза-дуги, рядом рыбий скелетик
+  catFull: [
+    '................',
+    '..........w.w.w.',
+    '.........wwwwwww',
+    '..........w.w.w.',
+    '.oo.......oo....',
+    '.ooo.....ooo....',
+    '.ooodooodooo....',
+    'ooooooooooooo...',
+    'ooooooooooooo...',
+    'ooeoooooooeoo...',
+    'oeoeoooooeoeo...',
+    'oppooopoooppo...',
+    'ooooeoooeoooo...',
+    '.ooooeeeoooo....',
+    '..ooooooooo.....',
+    '................',
+  ],
+  // сердечко: в «Моих продуктах» / ещё нет
+  heartOn: [
+    '.oo.oo.',
+    'ooooooo',
+    'ooooooo',
+    '.ooooo.',
+    '..ooo..',
+    '...o...',
+  ],
+  heartOff: [
+    '.gg.gg.',
+    'g..g..g',
+    'g.....g',
+    '.g...g.',
+    '..g.g..',
+    '...g...',
+  ],
+  // рыбий скелетик — белка ещё мало
+  fishBone: [
+    '................',
+    '................',
+    '................',
+    '................',
+    '................',
+    '.ww..w.w.w.w..w.',
+    'wwww.w.w.w.w.ww.',
+    'wewwwwwwwwwwww..',
+    'wwww.w.w.w.w.ww.',
+    '.ww..w.w.w.w..w.',
+    '................',
+    '................',
+    '................',
+    '................',
+    '................',
+    '................',
+  ],
+  // целая рыбка — белок набран
+  fish: [
+    '................',
+    '................',
+    '................',
+    '................',
+    '....wwwwww......',
+    '..wwwgwwwwww..w.',
+    '.wewwgwwwwwww.ww',
+    '.wwwwgwwwwwwwww.',
+    '.wwwwgwwwwwww.ww',
+    '..wwwgwwwwww..w.',
+    '....wwwwww......',
+    '................',
+    '................',
+    '................',
+    '................',
+    '................',
+  ],
+};
+function spriteSvg(rows) {
+  const NS = 'http://www.w3.org/2000/svg';
+  const svg = document.createElementNS(NS, 'svg');
+  svg.setAttribute('viewBox', `0 0 ${rows[0].length} ${rows.length}`);
+  svg.setAttribute('shape-rendering', 'crispEdges');
+  svg.setAttribute('aria-hidden', 'true');
+  rows.forEach((row, y) => {
+    // соседние пиксели одного цвета рисуем одним прямоугольником
+    for (let x = 0; x < row.length;) {
+      const c = row[x];
+      let w = 1;
+      while (row[x + w] === c) w++;
+      if (PIXEL_COLORS[c]) {
+        const r = document.createElementNS(NS, 'rect');
+        r.setAttribute('x', x); r.setAttribute('y', y); r.setAttribute('width', w); r.setAttribute('height', 1);
+        r.setAttribute('fill', PIXEL_COLORS[c]);
+        svg.append(r);
+      }
+      x += w;
+    }
+  });
+  return svg;
+}
+function drawSprites() {
+  document.querySelectorAll('[data-sprite]').forEach(el => {
+    const rows = SPRITES[el.dataset.sprite];
+    if (rows) el.replaceChildren(spriteSvg(rows));
+  });
+}
+
+/* ---------- экран «День» ---------- */
+let currentDay = todayKey();
+
+function renderMeter(prefix, eaten, goal, unit, digits) {
+  const f = digits ? fmt1 : fmt;
+  const shown = digits ? Math.round(eaten * 10) / 10 : Math.round(eaten);
+  $(`#${prefix}-eaten`).textContent = f(eaten);
+  $(`#${prefix}-goal`).textContent = fmt(goal);
+  // шкала из 20 клеток: заполняем целыми клетками, как полоску здоровья в игре
+  const CELLS = 20;
+  const cells = Math.min(CELLS, Math.round((shown / goal) * CELLS));
+  const fill = $(`#${prefix}-fill`);
+  fill.style.width = (cells / CELLS) * 100 + '%';
+  fill.style.setProperty('--cells', cells || 1);
+  const meter = $(`#meter-${prefix}`);
+  const [startIco, endIco] = meter.querySelectorAll('.sprite');
+  const done = shown >= goal * 0.95;
+  if (startIco) startIco.classList.toggle('is-dim', done);
+  if (endIco) endIco.classList.toggle('is-dim', !done);
+  const left = Math.round((goal - shown) * (digits ? 10 : 1)) / (digits ? 10 : 1);
+  const over = left < 0;
+  $(`#meter-${prefix}`).classList.toggle('is-over', over && prefix === 'kcal');
+  $(`#${prefix}-left`).textContent = left === 0 ? 'цель достигнута'
+    : over ? (prefix === 'kcal' ? `сверх цели ${f(-left)} ${unit}` : `цель перевыполнена на ${f(-left)} ${unit}`)
+    : `осталось ${f(left)} ${unit}`;
+}
+
+function renderDay() {
+  const tot = dayTotals(currentDay);
+  $('#day-name').textContent = dayTitle(currentDay);
+  $('#to-today').hidden = currentDay === todayKey();
+  $('#next-day').style.visibility = currentDay >= todayKey() ? 'hidden' : '';
+  renderMeter('kcal', tot.kcal, state.goals.kcal, 'ккал', false);
+  renderMeter('protein', tot.protein, state.goals.protein, 'г', true);
+
+  const meals = $('#meals');
+  meals.replaceChildren();
+  const list = state.entries[currentDay] || [];
+  for (const m of MEALS) {
+    const mine = list.filter(e => e.meal === m.id);
+    const t = tot.byMeal[m.id];
+    const card = h('section', { class: 'meal', style: `--meal:${m.color}`, 'aria-label': m.name },
+      h('div', { class: 'meal-head' },
+        h('div', { class: 'grow' },
+          h('div', { class: 'meal-name' }, m.name),
+          h('div', { class: 'meal-sum' }, mine.length ? `${fmt(t.kcal)} ккал, белок ${fmt1(t.protein)} г` : ''),
+        ),
+        h('button', { class: 'add-btn', onclick: () => openAdd(m.id), 'aria-label': `Добавить ${m.to}` }, '+ Добавить'),
+      ),
+    );
+    if (mine.length) {
+      card.append(h('ul', { class: 'entries' }, mine.map(e => {
+        const c = portionCalc(e, e.grams);
+        return h('li', { class: 'entry-row' },
+          h('button', { class: 'entry', onclick: () => openEntry(e.id) },
+            h('span', { class: 'name' }, e.name, e.dish ? h('span', { class: 'tag' }, 'блюдо') : e.avg ? h('span', { class: 'tag' }, 'среднее') : null),
+            h('span', { class: 'grams' }, `${fmt(e.grams)} г`),
+            h('span', { class: 'kcal' }, `${fmt(c.kcal)} ккал`),
+          ),
+          (() => {
+            const fav = !!favProduct(e);
+            return h('button', {
+              class: 'fav-btn' + (fav ? ' is-on' : ''), onclick: () => toggleFavorite(e.id),
+              'aria-label': fav ? `Убрать из «Моих продуктов»: ${e.name}` : `Добавить в «Мои продукты»: ${e.name}`,
+              'aria-pressed': fav ? 'true' : 'false',
+            }, spriteSvg(SPRITES[fav ? 'heartOn' : 'heartOff']));
+          })(),
+          h('button', { class: 'del-btn', onclick: () => deleteEntry(e.id), 'aria-label': `Удалить: ${e.name}` }, '✕'),
+        );
+      })));
+    } else if (m.id === 'breakfast' && tot.count === 0 && state.products.length === 0) {
+      card.append(h('p', { class: 'meal-empty' }, 'Нажмите «+ Добавить» и впишите, что съели. Если на продукте нет этикетки — начните писать название, и подставятся средние значения.'));
+    }
+    meals.append(card);
+  }
+  renderWeek();
+}
+
+function renderWeek() {
+  const wrap = $('#week-bars');
+  wrap.replaceChildren();
+  const days = [];
+  for (let i = 6; i >= 0; i--) days.push(addDays(currentDay, -i));
+  const vals = days.map(k => dayTotals(k));
+  const goal = state.goals.kcal;
+  const max = Math.max(goal * 1.15, ...vals.map(v => v.kcal));
+  const BAR_H = 104;
+  const line = h('div', { class: 'week-goal', style: `bottom:${(goal / max) * BAR_H + 36}px` });
+  line.title = `Цель ${fmt(goal)} ккал`;
+  wrap.append(line);
+  days.forEach((k, i) => {
+    const v = vals[i];
+    const label = fromKey(k).toLocaleDateString('ru-RU', { weekday: 'short' }).replace('.', '');
+    const cls = ['wday'];
+    if (v.count) cls.push(v.kcal > goal * 1.05 ? 'is-over' : 'is-ok');
+    if (k === currentDay) cls.push('is-current');
+    wrap.append(h('button', {
+      class: cls.join(' '),
+      onclick: () => { currentDay = k; renderDay(); },
+      'aria-label': `${dayTitle(k)}: ${v.count ? fmt(v.kcal) + ' ккал' : 'нет записей'}`,
+    },
+      h('span', { class: 'wv' }, v.count ? fmt(v.kcal) : ''),
+      h('span', { class: 'col', style: `height:${v.count ? Math.max(4, (v.kcal / max) * BAR_H) : 3}px` }),
+      h('span', { class: 'wl' }, label),
+    ));
+  });
+  const filled = vals.filter(v => v.count);
+  $('#week-avg').textContent = filled.length
+    ? `в среднем ${fmt(filled.reduce((s, v) => s + v.kcal, 0) / filled.length)} ккал в день`
+    : 'пока нет записей';
+}
+
+/* ---------- выезжающая панель ---------- */
+let sheetOnClose = null;
+function openSheet(title, body, onClose) {
+  if (sheetOnClose && sheetOnClose !== onClose) { const f = sheetOnClose; sheetOnClose = null; f(); }
+  $('#sheet-title').textContent = title;
+  $('#sheet-body').replaceChildren(body);
+  $('#sheet-body').scrollTop = 0;
+  $('#sheet').hidden = false;
+  $('#sheet-backdrop').hidden = false;
+  document.body.style.overflow = 'hidden';
+  sheetOnClose = onClose || null;
+  const first = body.querySelector('[autofocus]');
+  if (first && window.matchMedia('(hover: hover)').matches) setTimeout(() => first.focus(), 30);
+}
+function closeSheet() {
+  $('#sheet').hidden = true;
+  $('#sheet-backdrop').hidden = true;
+  document.body.style.overflow = '';
+  if (sheetOnClose) { const f = sheetOnClose; sheetOnClose = null; f(); }
+}
+
+function productMeta(p) {
+  if (p.dish) return `${fmt1(p.kcal)} ккал, белок ${fmt1(p.protein)} г на 100 г` + (p.ingredients && p.ingredients.length ? `; ${p.ingredients.length} ингр.` : '');
+  return `${fmt1(p.kcal)} ккал, белок ${fmt1(p.protein)} г на 100 г` + (p.portion ? `; 1 ${p.unit || 'шт'} ≈ ${fmt(p.portion)} г` : '');
+}
+function productTag(p) {
+  return p.dish ? h('span', { class: 'tag' }, 'блюдо') : p.avg ? h('span', { class: 'tag' }, 'среднее') : null;
+}
+function productButton(p, onPick, onDelete) {
+  return h('li', { class: onDelete ? 'item-row' : null },
+    h('button', { class: 'list-item', onclick: () => onPick(p) },
+      h('span', { class: 'grow' }, h('span', { class: 'title' }, p.name, productTag(p)), h('span', { class: 'meta' }, productMeta(p))),
+    ),
+    onDelete ? h('button', { class: 'del-btn', onclick: () => onDelete(p), 'aria-label': `Удалить: ${p.name}` }, '✕') : null,
+  );
+}
+/* Удалить продукт из «Моих продуктов» (записи в днях остаются) — с «Вернуть». */
+function deleteProduct(p) {
+  const i = state.products.findIndex(x => x.id === p.id);
+  if (i === -1) return;
+  const [removed] = state.products.splice(i, 1);
+  const recentPos = state.recent.indexOf(removed.id);
+  state.recent = state.recent.filter(id => id !== removed.id);
+  save(); closeSheet(); renderProducts(); renderDishes(); renderDay();
+  toast(removed.dish ? `Блюдо удалено: ${removed.name}` : `Убрано из «Моих продуктов»: ${removed.name}`, {
+    label: 'Вернуть',
+    run: () => {
+      state.products.splice(Math.min(i, state.products.length), 0, removed);
+      if (recentPos !== -1) state.recent.splice(Math.min(recentPos, state.recent.length), 0, removed.id);
+      save(); renderProducts(); renderDishes(); renderDay(); toast(removed.dish ? 'Блюдо возвращено' : 'Продукт возвращён');
+    },
+  });
+}
+function sortedProducts(q) {
+  const query = norm(q);
+  let list = state.products.slice();
+  if (query) list = list.filter(p => norm(p.name).includes(query) || p.barcode === query);
+  const rank = id => { const i = state.recent.indexOf(id); return i === -1 ? 1e9 : i; };
+  return list.sort((a, b) => rank(a.id) - rank(b.id) || a.name.localeCompare(b.name, 'ru'));
+}
+/* Подсказки по названию: сначала свои продукты, потом справочник средних значений. */
+function suggestions(q) {
+  const query = norm(q);
+  if (query.length < 2) return [];
+  // «куриное» находит «куриная», «говядину» — «говядина»: сравниваем по основе слова
+  const stem = w => (w.length >= 5 ? w.slice(0, w.length - 2) : w);
+  const words = query.split(' ').filter(Boolean).map(stem);
+  const hit = (name, also = '') => { const n = norm(name + ' ' + also).replace(/[(),]/g, ' '); return words.every(w => n.includes(w)); };
+  const mine = state.products.filter(p => hit(p.name));
+  const mineNames = new Set(mine.map(p => norm(p.name)));
+  const avg = AVERAGES.filter(a => hit(a.name, a.also) && !mineNames.has(norm(a.name)));
+  // выше — где название начинается с запроса, потом — где слово совпало целиком (в названии или других названиях)
+  const full = query.split(' ').filter(Boolean);
+  const score = x => {
+    const words = norm(x.name + ' ' + (x.also || '')).split(/[\s(),]+/);
+    const first = norm(x.name).split(/[\s(),]+/)[0];
+    return (full.every(w => words.includes(w)) ? 4 : 0)   // слово совпало целиком
+      + (first === full[0] ? 2 : 0)                         // и это первое слово названия
+      + (norm(x.name).startsWith(query) ? 1 : 0);           // просто начинается так же
+  };
+  const starts = (a, b) => score(b) - score(a);
+  return [...mine.sort(starts).map(p => ({ ...p, mine: true })), ...avg.sort(starts)].slice(0, 7);
+}
+function lastGrams(productId) {
+  if (!productId) return null;
+  const days = Object.keys(state.entries).sort().reverse();
+  for (const d of days) {
+    const e = state.entries[d].slice().reverse().find(x => x.productId === productId);
+    if (e) return e.grams;
+  }
+  return null;
+}
+
+/* ---------- подсказки под полем названия ----------
+   Закрываются нажатием в любое место мимо них (как в обычных приложениях) или Esc;
+   снова появляются, когда продолжают печатать. */
+let liveSuggests = [];
+document.addEventListener('pointerdown', e => {
+  liveSuggests = liveSuggests.filter(s => document.contains(s.el));
+  for (const s of liveSuggests) if (!s.el.contains(e.target) && e.target !== s.input) s.close();
+}, true);
+function makeSuggest(input, onPick) {
+  const el = h('ul', { class: 'suggest', role: 'listbox' });
+  let closed = false, filled = null;
+  const s = {
+    el, input,
+    close() { closed = true; el.replaceChildren(); },
+    setFilled(name) { filled = name ? norm(name) : null; el.replaceChildren(); },
+    draw() {
+      const quiet = closed || norm(input.value) === filled;
+      const list = quiet ? [] : suggestions(input.value);
+      if (!quiet && !list.length && norm(input.value).length >= 3) {
+        el.replaceChildren(h('li', { class: 'suggest-none' }, 'В справочнике такого нет — впишите ккал и белок с упаковки (или найдите в интернете).'));
+        return;
+      }
+      el.replaceChildren(...list.map(p => h('li', {}, h('button', {
+        type: 'button', role: 'option',
+        onclick: () => { s.setFilled(p.name); onPick(p); },
+      },
+        h('span', { class: 'title' }, p.name, h('span', { class: 'tag' }, p.mine ? (p.dish ? 'моё блюдо' : 'мой') : 'среднее')),
+        h('span', { class: 'meta' }, productMeta(p)),
+      ))));
+    },
+  };
+  input.addEventListener('input', () => { closed = false; s.draw(); });
+  input.addEventListener('keydown', e => { if (e.key === 'Escape' && el.children.length) { e.stopPropagation(); s.close(); } });
+  liveSuggests.push(s);
+  return s;
+}
+
+/* ---------- добавить еду (форма по умолчанию) ----------
+   pre: { product } — продукт из базы, или { name, kcal, protein, portion, unit, barcode, avg, note } */
+function openAdd(meal, pre = {}) {
+  const m = MEAL[meal];
+  const src = pre.product || pre;
+  let picked = pre.product ? pre.product : null;      // выбранный продукт из своей базы
+  let avg = !!src.avg;                                   // значения из справочника средних
+  let unit = src.unit || 'шт';
+  let barcode = src.barcode || '';
+
+  const name = h('input', { type: 'text', value: src.name || '', autocomplete: 'off', autofocus: !src.name, placeholder: 'Например, творог 5% или яблоко' });
+  const kcal = h('input', { type: 'text', inputmode: 'decimal', value: inputNum(src.kcal) });
+  const prot = h('input', { type: 'text', inputmode: 'decimal', value: inputNum(src.protein) });
+  const startGrams = lastGrams(picked && picked.id) || src.portion || (src.name ? 100 : '');
+  const grams = h('input', { type: 'text', inputmode: 'decimal', value: inputNum(startGrams), autofocus: !!src.name });
+  const portion = h('input', { type: 'text', inputmode: 'decimal', value: inputNum(src.portion), placeholder: 'необязательно' });
+  const chips = h('div', { class: 'chips' });
+  const calc = h('div', { class: 'calc' });
+  const avgNote = h('p', { class: 'hint' });
+  const err = h('p', { class: 'error', hidden: true });
+  const portionLabel = h('span', {});
+  const portionField = h('label', { class: 'field' }, portionLabel, portion);
+  const keep = h('input', { type: 'checkbox' });
+  const keepText = h('span', {});
+  const keepRow = h('label', { class: 'check' }, keep, keepText);
+  let keepMode = null; // 'new' — продукта нет в базе; 'update' — есть, но цифры другие
+  const baseMatch = () => picked || state.products.find(p => norm(p.name) === norm(name.value)) || null;
+  // поля показывают цифры с точностью до десятых — сравниваем так же
+  const same = (a, b) => Math.abs((a || 0) - (b || 0)) < 0.05;
+  const syncKeep = () => {
+    const base = baseMatch();
+    const po = portion.value.trim() ? num(portion.value) : null;
+    let mode = null;
+    if (!base) mode = name.value.trim() ? 'new' : null;
+    else if (base.dish) mode = null; // блюдо правится через состав во вкладке «Блюда»
+    else if (!same(num(kcal.value), base.kcal) || !same(num(prot.value), base.protein) || !same(po || 0, base.portion || 0)) mode = 'update';
+    if (mode !== keepMode) {
+      keepMode = mode;
+      keep.checked = mode === 'update';
+      keepText.textContent = mode === 'update' ? 'Поменять цифры и в «Моих продуктах»' : 'Запомнить в «Моих продуктах»';
+    }
+    keepRow.hidden = !mode;
+  };
+
+  const upd = () => {
+    calc.textContent = calcText({ kcal: num(kcal.value), protein: num(prot.value) }, num(grams.value));
+    const po = num(portion.value);
+    portionLabel.textContent = `1 ${unit}, г`;
+    const dish = picked && picked.dish ? picked : null;
+    portionField.hidden = !!dish;
+    if (dish && dish.dishWeight > 0) {
+      // блюдо: всё / половина / треть / четверть от веса готового блюда
+      chips.replaceChildren(...[[1, 'всё блюдо'], [0.5, '½'], [1 / 3, '⅓'], [0.25, '¼']].map(([k, label]) => h('button', {
+        class: 'chip', type: 'button',
+        onclick: () => { grams.value = inputNum(Math.round(dish.dishWeight * k)); upd(); },
+      }, label)));
+    } else {
+      chips.replaceChildren(...(po > 0 ? [0.5, 1, 2, 3].map(k => h('button', {
+        class: 'chip', type: 'button',
+        onclick: () => { grams.value = inputNum(Math.round(po * k)); upd(); },
+      }, `${k === 0.5 ? '½' : k} ${unit}`)) : []));
+    }
+    avgNote.hidden = !avg;
+    syncKeep();
+    avgNote.textContent = 'Средние значения из справочника — это ориентир. Если на упаковке есть цифры, лучше вписать их.';
+  };
+  const fillFrom = p => {
+    name.value = p.name;
+    kcal.value = inputNum(p.kcal); prot.value = inputNum(p.protein);
+    portion.value = inputNum(p.portion);
+    unit = p.unit || 'шт';
+    avg = !!p.avg;
+    picked = p.mine ? state.products.find(x => x.id === p.id) : null;
+    barcode = picked ? picked.barcode : '';
+    grams.value = inputNum(lastGrams(picked && picked.id) || p.portion || 100);
+    upd();
+    grams.focus();
+    grams.select();
+  };
+  const sugg = makeSuggest(name, fillFrom);
+  sugg.setFilled(src.name);
+  name.addEventListener('input', () => {
+    // правят название — значит, это уже другой продукт
+    if (picked && norm(name.value) !== norm(picked.name)) { picked = null; barcode = ''; }
+    syncKeep();
+  });
+  for (const i of [kcal, prot]) i.addEventListener('input', () => { avg = false; upd(); });
+  for (const i of [grams, portion]) i.addEventListener('input', upd);
+
+  const fail = msg => { err.textContent = msg; err.hidden = false; };
+  const add = () => {
+    err.hidden = true;
+    const n = name.value.trim();
+    const k = num(kcal.value), pr = num(prot.value), g = num(grams.value);
+    const po = portion.value.trim() ? num(portion.value) : null;
+    if (!n) return fail('Впишите, что съели.');
+    if (!(k >= 0) || k > 950) return fail('Ккал на 100 г — число от 0 до 950. Нет цифр? Выберите продукт из подсказок под названием.');
+    if (!(pr >= 0) || pr > 100) return fail('Белок на 100 г — число от 0 до 100.');
+    if (!(g > 0) || g > 5000) return fail('Сколько съели — от 1 до 5000 г.');
+    if (po !== null && !(po > 0 && po <= 5000)) return fail(`Вес «1 ${unit}» — от 1 до 5000 г, или оставьте поле пустым.`);
+
+    // в «Мои продукты» — только если отмечена галочка
+    syncKeep();
+    let prod = baseMatch();
+    // цифры не меняли — берём точные значения из «Моих продуктов» (без округления до десятых)
+    const exact = prod && keepMode !== 'update';
+    const kk = exact ? prod.kcal : k, pp = exact ? prod.protein : pr;
+    const data = { name: n, kcal: k, protein: pr, portion: po, unit, avg };
+    let saved = '';
+    if (prod) {
+      if (keepMode === 'update' && keep.checked) { Object.assign(prod, data); saved = ', цифры в «Моих продуктах» обновлены'; }
+      if (barcode && !prod.barcode && !state.products.some(p => p.barcode === barcode)) prod.barcode = barcode;
+    } else if (keep.checked) {
+      if (barcode && state.products.some(p => p.barcode === barcode)) barcode = '';
+      prod = { id: uid(), ...data, barcode };
+      state.products.push(prod);
+      saved = ' и запомнено в «Моих продуктах»';
+    }
+    (state.entries[currentDay] ||= []).push({
+      id: uid(), meal, productId: prod ? prod.id : '', name: n, kcal: kk, protein: pp, grams: g, avg,
+      dish: !!(prod && prod.dish),
+    });
+    if (prod) state.recent = [prod.id, ...state.recent.filter(id => id !== prod.id)].slice(0, 30);
+    save(); closeSheet(); renderDay();
+    toast(`${n} — добавлено ${m.to}${saved}`);
+  };
+  grams.addEventListener('keydown', e => { if (e.key === 'Enter') add(); });
+
+  const body = h('div', {},
+    h('div', { class: 'top-actions' },
+      h('button', { class: 'btn', type: 'button', onclick: () => openPick(meal), disabled: state.products.length ? null : true }, 'Мои продукты'),
+      h('button', { class: 'btn', type: 'button', onclick: () => openBarcode(meal) }, 'Штрихкод'),
+      h('button', { class: 'btn', type: 'button', onclick: () => openDishPick(meal) }, 'Блюдо'),
+    ),
+    pre.note ? h('p', { class: 'hint', style: 'margin:0 0 14px' }, pre.note) : null,
+    h('label', { class: 'field' }, h('span', {}, 'Что съели'), name),
+    sugg.el,
+    h('div', { class: 'field-row' },
+      h('label', { class: 'field' }, h('span', {}, 'Ккал на 100 г'), kcal),
+      h('label', { class: 'field' }, h('span', {}, 'Белок на 100 г'), prot),
+    ),
+    avgNote,
+    h('div', { class: 'field-row' },
+      h('label', { class: 'field' }, h('span', {}, 'Сколько съели, г'), grams),
+      portionField,
+    ),
+    chips, calc, keepRow, err,
+    h('button', { class: 'btn btn-primary btn-wide', type: 'button', onclick: add }, `Добавить ${m.to}`),
+  );
+  upd();
+  openSheet(`Добавить ${m.to}`, body);
+}
+
+/* ---------- конструктор блюда (вкладка «Блюда») ----------
+   Собрать или поправить блюдо и сохранить в «Мои блюда».
+   opts.dish — блюдо для правки; opts.then(блюдо) — что сделать после сохранения
+   (например, вернуться к добавлению в приём пищи). */
+function openDish(opts = {}) {
+  const editing = opts.dish || null;
+  const items = editing && editing.ingredients ? editing.ingredients.map(x => ({ ...x })) : [];
+  const title = h('input', { type: 'text', autocomplete: 'off', autofocus: !editing, placeholder: 'Например, плов', value: editing ? editing.name : '' });
+  // мини-форма ингредиента
+  const iname = h('input', { type: 'text', autocomplete: 'off', placeholder: 'Например, рис (сухой)' });
+  const ikcal = h('input', { type: 'text', inputmode: 'decimal' });
+  const iprot = h('input', { type: 'text', inputmode: 'decimal' });
+  const igrams = h('input', { type: 'text', inputmode: 'decimal' });
+  const ierr = h('p', { class: 'error', hidden: true });
+  const isugg = makeSuggest(iname, p => {
+    iname.value = p.name; ikcal.value = inputNum(p.kcal); iprot.value = inputNum(p.protein);
+    igrams.value = inputNum(p.portion || '');
+    igrams.focus();
+  });
+  const list = h('ul', { class: 'ingr' });
+  const totals = h('div', { class: 'calc' });
+  const sumW = items.reduce((a, x) => a + x.grams, 0);
+  const weight = h('input', { type: 'text', inputmode: 'decimal',
+    value: editing && editing.dishWeight && Math.round(editing.dishWeight) !== Math.round(sumW) ? inputNum(editing.dishWeight) : '' });
+  const err = h('p', { class: 'error', hidden: true });
+
+  const sum = () => {
+    let k = 0, p = 0, g = 0;
+    for (const it of items) { k += it.kcal * it.grams / 100; p += it.protein * it.grams / 100; g += it.grams; }
+    const w = num(weight.value) > 0 ? num(weight.value) : g;
+    return { k, p, g, w, per100: w > 0 ? { kcal: k / w * 100, protein: p / w * 100 } : null };
+  };
+  const draw = () => {
+    list.replaceChildren(...items.map((it, i) => h('li', { class: 'ingr-row' },
+      h('span', { class: 'grow' },
+        h('span', { class: 'title' }, it.name),
+        h('span', { class: 'meta' }, `${fmt(it.grams)} г — ${fmt(it.kcal * it.grams / 100)} ккал, белок ${fmt1(it.protein * it.grams / 100)} г`),
+      ),
+      h('button', { class: 'del-btn', type: 'button', 'aria-label': `Убрать: ${it.name}`, onclick: () => { items.splice(i, 1); draw(); } }, '✕'),
+    )));
+    const t = sum();
+    weight.placeholder = t.g ? `${fmt(t.g)} — сумма ингредиентов` : 'сумма ингредиентов';
+    totals.textContent = items.length
+      ? `Всё блюдо: ${fmt(t.k)} ккал, белок ${fmt1(t.p)} г, вес ${fmt(t.w)} г. На 100 г: ${fmt1(t.per100.kcal)} ккал, белок ${fmt1(t.per100.protein)} г`
+      : 'Добавьте ингредиенты — здесь появится итог блюда';
+  };
+  const addIngr = () => {
+    ierr.hidden = true;
+    const n = iname.value.trim(), k = num(ikcal.value), p = num(iprot.value), g = num(igrams.value);
+    const fail = msg => { ierr.textContent = msg; ierr.hidden = false; };
+    if (!n) return fail('Впишите ингредиент или выберите из подсказок.');
+    if (!(k >= 0) || k > 950) return fail('Ккал на 100 г — число от 0 до 950. Нет цифр? Выберите из подсказок.');
+    if (!(p >= 0) || p > 100) return fail('Белок на 100 г — число от 0 до 100.');
+    if (!(g > 0) || g > 20000) return fail('Сколько граммов положили — от 1 до 20 000.');
+    items.push({ name: n, kcal: k, protein: p, grams: g });
+    iname.value = ikcal.value = iprot.value = igrams.value = '';
+    isugg.setFilled(null);
+    draw();
+    iname.focus();
+  };
+  igrams.addEventListener('keydown', e => { if (e.key === 'Enter') addIngr(); });
+  weight.addEventListener('input', draw);
+
+  const save_ = () => {
+    err.hidden = true;
+    const fail = msg => { err.textContent = msg; err.hidden = false; };
+    const n = title.value.trim();
+    const t = sum();
+    if (!n) return fail('Впишите название блюда.');
+    if (!items.length) return fail('Добавьте хотя бы один ингредиент.');
+    if (weight.value.trim() && !(num(weight.value) > 0)) return fail('Вес готового блюда — число граммов, или оставьте поле пустым.');
+    const twin = state.products.find(x => norm(x.name) === norm(n) && (!editing || x.id !== editing.id));
+    if (twin) return fail(twin.dish ? `Блюдо «${twin.name}» уже есть — откройте его во вкладке «Блюда».` : `Продукт «${twin.name}» уже есть в «Моих продуктах» — назовите блюдо по-другому.`);
+    // без грубого округления — чтобы итог совпадал с расчётом
+    const data = {
+      name: n, kcal: Math.round(t.per100.kcal * 1000) / 1000, protein: Math.round(t.per100.protein * 1000) / 1000,
+      portion: null, unit: 'шт', avg: false, dish: true, dishWeight: Math.round(t.w), ingredients: items.map(x => ({ ...x })),
+    };
+    let prod;
+    if (editing) { prod = state.products.find(x => x.id === editing.id); Object.assign(prod, data); }
+    else { prod = { id: uid(), barcode: '', ...data }; state.products.push(prod); }
+    save(); renderDishes(); renderProducts();
+    toast(editing ? `Блюдо «${n}» сохранено` : `Блюдо «${n}» добавлено в «Мои блюда»`);
+    if (opts.then) opts.then(prod); else closeSheet();
+  };
+
+  const body = h('div', {},
+    h('label', { class: 'field' }, h('span', {}, 'Название блюда'), title),
+    h('div', { class: 'section-label' }, 'Ингредиенты'),
+    list,
+    h('div', { class: 'ingr-form' },
+      h('label', { class: 'field' }, h('span', {}, 'Ингредиент'), iname),
+      isugg.el,
+      h('div', { class: 'field-row three' },
+        h('label', { class: 'field' }, h('span', {}, 'Ккал / 100 г'), ikcal),
+        h('label', { class: 'field' }, h('span', {}, 'Белок / 100 г'), iprot),
+        h('label', { class: 'field' }, h('span', {}, 'Граммы'), igrams),
+      ),
+      ierr,
+      h('button', { class: 'btn btn-wide', type: 'button', onclick: addIngr }, '+ Добавить ингредиент'),
+    ),
+    h('p', { class: 'hint' }, 'Взвешивайте и вписывайте ингредиенты в том виде, в каком кладёте: крупу — сухой, мясо — сырым.'),
+    totals,
+    h('label', { class: 'field' }, h('span', {}, 'Вес готового блюда, г'), weight),
+    h('p', { class: 'hint' }, 'Взвесьте готовое блюдо без кастрюли: при варке вода выкипает или впитывается. Не знаете — оставьте пустым, посчитаем по сумме ингредиентов.'),
+    err,
+    h('div', { class: 'sheet-actions' },
+      opts.back ? h('button', { class: 'btn', type: 'button', onclick: opts.back }, 'Назад') : null,
+      h('button', { class: 'btn btn-primary', type: 'button', onclick: save_ }, 'Сохранить блюдо'),
+    ),
+  );
+  draw();
+  openSheet(editing ? 'Блюдо' : 'Собрать блюдо', body);
+}
+
+/* Выбрать блюдо для приёма пищи */
+function openDishPick(meal) {
+  const dishes = state.products.filter(p => p.dish);
+  const search = h('input', { class: 'search', type: 'search', placeholder: 'Найти блюдо', autocomplete: 'off', autofocus: dishes.length > 6 });
+  const list = h('ul', { class: 'list' });
+  const empty = h('div', { class: 'empty' });
+  const draw = () => {
+    const q = norm(search.value);
+    const items = dishes.filter(p => !q || norm(p.name).includes(q)).sort((a, b) => a.name.localeCompare(b.name, 'ru'));
+    list.replaceChildren(...items.map(p => productButton(p, pp => openAdd(meal, { product: pp }))));
+    empty.hidden = items.length > 0;
+    empty.replaceChildren(...(dishes.length
+      ? [h('b', {}, 'Ничего не нашлось'), 'Попробуйте другое слово или соберите новое блюдо.']
+      : [h('b', {}, 'Блюд пока нет'), 'Соберите блюдо из ингредиентов — оно сохранится во вкладке «Блюда».']));
+  };
+  search.addEventListener('input', draw);
+  const body = h('div', {},
+    dishes.length > 6 ? search : null, list, empty,
+    h('div', { class: 'sheet-actions', style: 'margin-top:14px' },
+      h('button', { class: 'btn', onclick: () => openAdd(meal) }, 'Назад'),
+      h('button', { class: 'btn btn-primary', onclick: () => openDish({ back: () => openDishPick(meal), then: d => openAdd(meal, { product: d }) }) }, 'Собрать блюдо'),
+    ),
+  );
+  draw();
+  openSheet('Мои блюда', body);
+}
+
+/* Выбрать из своих продуктов */
+function openPick(meal) {
+  const search = h('input', { class: 'search', type: 'search', placeholder: 'Найти в моих продуктах', autocomplete: 'off', autofocus: true });
+  const list = h('ul', { class: 'list' });
+  const empty = h('div', { class: 'empty' }, h('b', {}, 'Ничего не нашлось'), 'Вернитесь назад и впишите продукт.');
+  const draw = () => {
+    const items = sortedProducts(search.value).filter(p => !p.dish);
+    list.replaceChildren(...items.map(p => productButton(p, pp => openAdd(meal, { product: pp }))));
+    empty.hidden = items.length > 0;
+  };
+  search.addEventListener('input', draw);
+  const body = h('div', {},
+    search, list, empty,
+    h('button', { class: 'btn btn-wide', style: 'margin-top:14px', onclick: () => openAdd(meal) }, 'Назад'),
+  );
+  draw();
+  openSheet('Мои продукты', body);
+}
+
+/* ---------- запись: граммы, ккал и белок ---------- */
+function deleteEntry(id) {
+  const list = state.entries[currentDay] || [];
+  const i = list.findIndex(x => x.id === id);
+  if (i === -1) return;
+  const [removed] = list.splice(i, 1);
+  const day = currentDay;
+  if (!list.length) delete state.entries[day];
+  save(); closeSheet(); renderDay();
+  toast(`Удалено: ${removed.name}`, {
+    label: 'Вернуть',
+    run: () => {
+      const back = (state.entries[day] ||= []);
+      back.splice(Math.min(i, back.length), 0, removed);
+      save(); renderDay(); toast('Запись возвращена');
+    },
+  });
+}
+/* Есть ли продукт этой записи в «Моих продуктах» (по связи или по названию). */
+function favProduct(e) {
+  return state.products.find(p => p.id === e.productId) || state.products.find(p => norm(p.name) === norm(e.name)) || null;
+}
+function toggleFavorite(id) {
+  const e = findEntry(id);
+  if (!e) return;
+  const prod = favProduct(e);
+  if (prod) { deleteProduct(prod); return; }
+  const p = { id: uid(), name: e.name, kcal: e.kcal, protein: e.protein, portion: null, unit: 'шт', barcode: '', avg: !!e.avg, ...(e.dish ? { dish: true, ingredients: [] } : {}) };
+  state.products.push(p);
+  // связываем с продуктом все записи с таким же названием
+  for (const list of Object.values(state.entries)) for (const x of list) if (!x.productId && norm(x.name) === norm(p.name)) x.productId = p.id;
+  state.recent = [p.id, ...state.recent.filter(x => x !== p.id)].slice(0, 30);
+  save(); renderDay(); renderProducts();
+  toast(`${p.name} — в «Моих продуктах»`);
+}
+function findEntry(id) { return (state.entries[currentDay] || []).find(e => e.id === id); }
+function openEntry(id) {
+  const e = findEntry(id);
+  if (!e) return;
+  const prod = state.products.find(p => p.id === e.productId);
+  const grams = h('input', { type: 'text', inputmode: 'decimal', value: inputNum(e.grams), autofocus: true });
+  const kcal = h('input', { type: 'text', inputmode: 'decimal', value: inputNum(e.kcal) });
+  const prot = h('input', { type: 'text', inputmode: 'decimal', value: inputNum(e.protein) });
+  const alsoProduct = h('input', { type: 'checkbox', checked: true });
+  const calc = h('div', { class: 'calc' });
+  const err = h('p', { class: 'error', hidden: true });
+  const upd = () => { calc.textContent = calcText({ kcal: num(kcal.value), protein: num(prot.value) }, num(grams.value)); };
+  for (const i of [grams, kcal, prot]) i.addEventListener('input', upd);
+  const fail = msg => { err.textContent = msg; err.hidden = false; };
+  const saveIt = () => {
+    const g = num(grams.value), k = num(kcal.value), pr = num(prot.value);
+    if (!(g > 0) || g > 5000) return fail('Сколько съели — от 1 до 5000 г.');
+    if (!(k >= 0) || k > 950) return fail('Ккал на 100 г — число от 0 до 950.');
+    if (!(pr >= 0) || pr > 100) return fail('Белок на 100 г — число от 0 до 100.');
+    const changed = k !== e.kcal || pr !== e.protein;
+    if (changed) e.avg = false;
+    e.grams = g; e.kcal = k; e.protein = pr;
+    if (changed && prod && alsoProduct.checked) { prod.kcal = k; prod.protein = pr; prod.avg = false; }
+    save(); closeSheet(); renderDay(); toast('Запись сохранена');
+  };
+  const del = () => deleteEntry(id);
+  grams.addEventListener('keydown', ev => { if (ev.key === 'Enter') saveIt(); });
+  const body = h('div', {},
+    h('div', { class: 'picked' }, h('b', {}, e.name), h('span', { class: 'muted' }, MEAL[e.meal].name)),
+    h('label', { class: 'field' }, h('span', {}, 'Сколько съели, г'), grams),
+    h('div', { class: 'field-row' },
+      h('label', { class: 'field' }, h('span', {}, 'Ккал на 100 г'), kcal),
+      h('label', { class: 'field' }, h('span', {}, 'Белок на 100 г'), prot),
+    ),
+    prod ? h('label', { class: 'check' }, alsoProduct, 'Поменять эти цифры и в «Моих продуктах»') : null,
+    calc, err,
+    h('div', { class: 'sheet-actions' },
+      h('button', { class: 'btn btn-danger', onclick: del }, 'Удалить запись'),
+      h('button', { class: 'btn btn-primary', onclick: saveIt }, 'Сохранить'),
+    ),
+  );
+  upd();
+  openSheet('Запись', body);
+}
+
+/* ---------- продукт в базе (экран «Продукты») ---------- */
+function openProduct(p) {
+  const editing = !!(p && p.id);
+  const d = p || {};
+  const inp = (val, extra = {}) => h('input', { type: 'text', value: typeof val === 'number' ? inputNum(val) : (val || ''), ...extra });
+  const name = inp(d.name, { autocomplete: 'off', autofocus: true });
+  const kcal = inp(d.kcal, { inputmode: 'decimal' });
+  const prot = inp(d.protein, { inputmode: 'decimal' });
+  const portion = inp(d.portion, { inputmode: 'decimal', placeholder: 'необязательно' });
+  const barcode = inp(d.barcode, { inputmode: 'numeric', placeholder: 'необязательно' });
+  const err = h('p', { class: 'error', hidden: true });
+  const fail = msg => { err.textContent = msg; err.hidden = false; };
+  const unit = d.unit || 'шт';
+  const saveIt = () => {
+    const n = name.value.trim();
+    const k = num(kcal.value), pr = num(prot.value);
+    const po = portion.value.trim() ? num(portion.value) : null;
+    const bc = barcode.value.replace(/\D/g, '');
+    if (!n) return fail('Впишите название продукта.');
+    if (!(k >= 0) || k > 950) return fail('Ккал на 100 г — число от 0 до 950.');
+    if (!(pr >= 0) || pr > 100) return fail('Белок на 100 г — число от 0 до 100.');
+    if (po !== null && !(po > 0 && po <= 5000)) return fail(`Вес «1 ${unit}» — от 1 до 5000 г, или оставьте поле пустым.`);
+    if (bc) {
+      const twin = state.products.find(x => x.barcode === bc && x.id !== d.id);
+      if (twin) return fail(`Этот штрихкод уже есть у продукта «${twin.name}».`);
+    }
+    const twinName = state.products.find(x => norm(x.name) === norm(n) && x.id !== d.id);
+    if (twinName) return fail(`Продукт «${twinName.name}» уже есть в списке.`);
+    const changed = !editing || k !== d.kcal || pr !== d.protein;
+    const data = { name: n, kcal: k, protein: pr, portion: po, unit, barcode: bc, avg: changed ? false : !!d.avg };
+    if (editing) Object.assign(state.products.find(x => x.id === d.id), data);
+    else state.products.push({ id: uid(), ...data });
+    save(); closeSheet(); renderProducts(); renderDay();
+    toast(editing ? 'Продукт сохранён' : 'Продукт добавлен');
+  };
+  const del = () => deleteProduct(d);
+  const body = h('div', {},
+    h('label', { class: 'field' }, h('span', {}, 'Название'), name),
+    h('div', { class: 'field-row' },
+      h('label', { class: 'field' }, h('span', {}, 'Ккал на 100 г'), kcal),
+      h('label', { class: 'field' }, h('span', {}, 'Белок на 100 г'), prot),
+    ),
+    h('div', { class: 'field-row' },
+      h('label', { class: 'field' }, h('span', {}, `1 ${unit}, г`), portion),
+      h('label', { class: 'field' }, h('span', {}, 'Штрихкод'), barcode),
+    ),
+    err,
+    h('div', { class: 'sheet-actions' },
+      editing ? h('button', { class: 'btn btn-danger', onclick: del }, 'Удалить') : null,
+      h('button', { class: 'btn btn-primary', onclick: saveIt }, 'Сохранить продукт'),
+    ),
+  );
+  openSheet(editing ? 'Продукт' : 'Добавить продукт', body);
+}
+
+/* ---------- штрихкод: своя база, потом Open Food Facts ---------- */
+/* Ответ базы в понятный вид. null — продукта в базе нет. */
+function parseOff(j) {
+  if (!j || j.status !== 1 || !j.product) return null;
+  const pr = j.product, n = pr.nutriments || {};
+  let kcal = num(n['energy-kcal_100g']);
+  if (!Number.isFinite(kcal) && Number.isFinite(num(n.energy_100g))) kcal = num(n.energy_100g) / 4.184;
+  const name = [pr.product_name_ru || pr.product_name || pr.product_name_nl || pr.product_name_en, pr.brands && pr.brands.split(',')[0]]
+    .filter(Boolean).join(', ');
+  return {
+    name: name || '',
+    kcal: Number.isFinite(kcal) ? Math.round(kcal * 10) / 10 : '',
+    protein: Number.isFinite(num(n.proteins_100g)) ? Math.round(num(n.proteins_100g) * 10) / 10 : '',
+    portion: num(pr.serving_quantity) > 0 ? Math.round(num(pr.serving_quantity)) : '',
+    unit: 'порция',
+  };
+}
+/* Open Food Facts иногда отвечает ошибкой при перегрузке — пробуем до трёх раз,
+   в том числе через второй адрес той же базы. */
+async function lookupBarcode(code) {
+  const c = encodeURIComponent(code);
+  const fields = 'fields=product_name,product_name_ru,product_name_nl,product_name_en,brands,nutriments,serving_quantity';
+  const urls = [
+    `https://world.openfoodfacts.org/api/v2/product/${c}.json?${fields}`,
+    `https://world.openfoodfacts.org/api/v0/product/${c}.json?${fields}`,
+    `https://ru.openfoodfacts.org/api/v2/product/${c}.json?${fields}`,
+  ];
+  let reason = '';
+  for (let i = 0; i < urls.length; i++) {
+    if (i) await new Promise(r => setTimeout(r, 800));
+    const ctrl = new AbortController();
+    const timer = setTimeout(() => ctrl.abort(), 10000);
+    try {
+      const r = await fetch(urls[i], { signal: ctrl.signal, cache: 'no-store' });
+      if (r.status === 404) {
+        // «не найдено» тоже приходит как 404 — но только с ответом в виде JSON
+        const j = await r.json().catch(() => null);
+        if (j && j.status === 0) return null;
+        reason = 'ошибка базы 404';
+        continue;
+      }
+      if (!r.ok) { reason = `ошибка базы ${r.status}`; continue; }
+      const j = await r.json().catch(() => null);
+      if (!j) { reason = 'база прислала непонятный ответ'; continue; }
+      return parseOff(j);
+    } catch (e) {
+      reason = e.name === 'AbortError' ? 'база долго не отвечала' : 'нет ответа от базы';
+      console.warn('Штрихкод, попытка ' + (i + 1), e);
+    } finally { clearTimeout(timer); }
+  }
+  const err = new Error(reason || 'нет ответа от базы');
+  err.reason = reason;
+  throw err;
+}
+function openBarcode(meal) {
+  const code = h('input', { type: 'text', inputmode: 'numeric', placeholder: 'Цифры под штрихкодом', autocomplete: 'off', autofocus: true, 'aria-label': 'Штрихкод' });
+  const err = h('p', { class: 'error', hidden: true });
+  const findBtn = h('button', { class: 'btn btn-primary' }, 'Найти');
+  let stream = null, scanning = false;
+  const stopCam = () => { scanning = false; if (stream) { stream.getTracks().forEach(t => t.stop()); stream = null; } };
+  const video = h('video', { class: 'scan-video', playsinline: true, muted: true, hidden: true });
+
+  const find = async () => {
+    const c = code.value.replace(/\D/g, '');
+    err.hidden = true;
+    if (c.length < 8) { err.textContent = 'В штрихкоде обычно 8 или 13 цифр — проверьте ещё раз.'; err.hidden = false; return; }
+    stopCam();
+    const mine = state.products.find(p => p.barcode === c);
+    if (mine) { toast('Нашёлся в «Моих продуктах»'); return openAdd(meal, { product: mine }); }
+    findBtn.disabled = true; findBtn.textContent = 'Ищу…';
+    try {
+      const found = await lookupBarcode(c);
+      if (!found) openAdd(meal, { barcode: c, note: 'В открытой базе этого штрихкода нет. Впишите данные с упаковки — в следующий раз продукт найдётся сразу.' });
+      else openAdd(meal, { ...found, barcode: c, note: 'Нашлось в открытой базе Open Food Facts. Сверьте цифры с упаковкой.' });
+    } catch (e) {
+      console.warn('Поиск по штрихкоду не удался', e);
+      err.replaceChildren(
+        `База штрихкодов сейчас не отвечает (${e.reason || 'нет ответа'}; пробовали 3 раза). Попробуйте ещё раз через минуту или впишите продукт сами — цифры штрихкода сохранятся.`,
+        h('button', { class: 'btn btn-wide', style: 'margin-top:10px', onclick: () => openAdd(meal, { barcode: c, note: 'Впишите данные с упаковки.' }) }, 'Вписать вручную'),
+      );
+      err.hidden = false;
+      findBtn.disabled = false; findBtn.textContent = 'Найти ещё раз';
+    }
+  };
+  findBtn.addEventListener('click', find);
+  code.addEventListener('keydown', e => { if (e.key === 'Enter') find(); });
+
+  let camBtn = null;
+  if ('BarcodeDetector' in window && navigator.mediaDevices && navigator.mediaDevices.getUserMedia) {
+    camBtn = h('button', { class: 'btn' }, 'Камера');
+    camBtn.addEventListener('click', async () => {
+      try {
+        const det = new BarcodeDetector({ formats: ['ean_13', 'ean_8', 'upc_a', 'upc_e'] });
+        stream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: 'environment' } });
+        video.srcObject = stream; video.hidden = false; await video.play();
+        scanning = true;
+        const tick = async () => {
+          if (!scanning) return;
+          try {
+            const res = await det.detect(video);
+            if (res.length) { code.value = res[0].rawValue; return find(); }
+          } catch (_) { /* кадр не распознан — пробуем следующий */ }
+          setTimeout(tick, 250);
+        };
+        tick();
+      } catch (e) {
+        stopCam(); video.hidden = true;
+        err.textContent = 'Камера недоступна. Впишите цифры штрихкода вручную.'; err.hidden = false;
+      }
+    });
+  }
+  const body = h('div', {},
+    h('p', { class: 'hint', style: 'margin:0 0 14px' }, 'Впишите цифры под полосками штрихкода. Сначала ищем в «Моих продуктах», потом в открытой базе Open Food Facts.'),
+    video,
+    h('label', { class: 'field' }, h('span', {}, 'Штрихкод'), code),
+    err,
+    h('div', { class: 'sheet-actions' },
+      h('button', { class: 'btn', onclick: () => { stopCam(); openAdd(meal); } }, 'Назад'),
+      camBtn, findBtn,
+    ),
+  );
+  openSheet('Штрихкод', body, stopCam);
+}
+
+/* ---------- экран «Продукты» ---------- */
+function renderProducts() {
+  const q = norm($('#products-search').value);
+  const list = $('#products-list');
+  const all = state.products.filter(p => !p.dish);
+  const items = all.filter(p => !q || norm(p.name).includes(q) || p.barcode === q)
+    .sort((a, b) => a.name.localeCompare(b.name, 'ru'));
+  list.replaceChildren(...items.map(p => productButton(p, pp => openProduct(pp), deleteProduct)));
+  let empty = $('#products-empty');
+  if (!empty) { empty = h('div', { class: 'empty', id: 'products-empty' }); list.after(empty); }
+  empty.hidden = items.length > 0;
+  empty.replaceChildren(...(all.length
+    ? [h('b', {}, 'Ничего не нашлось'), 'Попробуйте другое слово.']
+    : [h('b', {}, 'Здесь будут ваши продукты'), 'Отметьте «Запомнить в „Моих продуктах“» при добавлении еды или нажмите «Добавить продукт» — в следующий раз продукт найдётся в пару нажатий.']));
+}
+
+/* ---------- экран «Блюда» ---------- */
+function renderDishes() {
+  const list = $('#dishes-list');
+  const items = state.products.filter(p => p.dish).sort((a, b) => a.name.localeCompare(b.name, 'ru'));
+  list.replaceChildren(...items.map(p => productButton(p, pp => openDish({ dish: pp }), deleteProduct)));
+  $('#dishes-empty').hidden = items.length > 0;
+  $('#dishes-hint').hidden = !items.length;
+}
+
+/* ---------- экран «Настройки» ---------- */
+function renderSettings() {
+  $('#goal-kcal').value = state.goals.kcal;
+  $('#goal-protein').value = state.goals.protein;
+}
+function exportData() {
+  const blob = new Blob([JSON.stringify(state, null, 2)], { type: 'application/json' });
+  const a = h('a', { href: URL.createObjectURL(blob), download: `tarelka-kopiya-${todayKey()}.json` });
+  document.body.append(a); a.click(); a.remove();
+  setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+  toast('Копия скачана');
+}
+function importData(file) {
+  const reader = new FileReader();
+  reader.onload = () => {
+    try {
+      const data = normalize(JSON.parse(reader.result));
+      const days = Object.keys(data.entries).length;
+      if (!confirm(`Заменить текущие данные копией? В копии ${data.products.length} продуктов и записи за ${days} дн.`)) return;
+      state = data; save();
+      renderAll();
+      toast('Копия загружена');
+    } catch (e) {
+      toast('Этот файл не подходит: нужна копия, скачанная из Тарелки');
+    }
+  };
+  reader.readAsText(file);
+}
+
+/* ---------- переключение экранов ---------- */
+function show(screen) {
+  for (const s of ['day', 'products', 'dishes', 'settings']) $('#screen-' + s).hidden = s !== screen;
+  document.querySelectorAll('.tab').forEach(t => {
+    const on = t.dataset.screen === screen;
+    t.classList.toggle('is-active', on);
+    if (on) t.setAttribute('aria-current', 'page'); else t.removeAttribute('aria-current');
+  });
+  if (screen === 'products') renderProducts();
+  if (screen === 'dishes') renderDishes();
+  if (screen === 'settings') renderSettings();
+  if (screen === 'day') renderDay();
+  window.scrollTo(0, 0);
+}
+function renderAll() { renderDay(); renderProducts(); renderDishes(); renderSettings(); }
+
+document.querySelectorAll('.tab').forEach(t => t.addEventListener('click', () => show(t.dataset.screen)));
+$('#prev-day').addEventListener('click', () => { currentDay = addDays(currentDay, -1); renderDay(); });
+$('#next-day').addEventListener('click', () => { if (currentDay < todayKey()) { currentDay = addDays(currentDay, 1); renderDay(); } });
+$('#to-today').addEventListener('click', () => { currentDay = todayKey(); renderDay(); });
+$('#sheet-close').addEventListener('click', closeSheet);
+$('#sheet-backdrop').addEventListener('click', closeSheet);
+document.addEventListener('keydown', e => { if (e.key === 'Escape' && !$('#sheet').hidden) closeSheet(); });
+$('#products-search').addEventListener('input', renderProducts);
+$('#new-product-top').addEventListener('click', () => openProduct(null));
+$('#new-dish-top').addEventListener('click', () => openDish());
+$('#goals-form').addEventListener('submit', e => {
+  e.preventDefault();
+  const k = num($('#goal-kcal').value), p = num($('#goal-protein').value);
+  if (!(k >= 500 && k <= 10000) || !(p >= 10 && p <= 500)) { toast('Цель: калории от 500 до 10 000, белок от 10 до 500 г'); return; }
+  state.goals = { kcal: Math.round(k), protein: Math.round(p) };
+  save(); renderDay(); toast('Цель сохранена');
+});
+$('#export-btn').addEventListener('click', exportData);
+$('#import-btn').addEventListener('click', () => $('#import-file').click());
+$('#import-file').addEventListener('change', e => { const f = e.target.files[0]; if (f) importData(f); e.target.value = ''; });
+let lastToday = todayKey();
+document.addEventListener('visibilitychange', () => {
+  if (document.visibilityState === 'visible' && todayKey() !== lastToday) {
+    if (currentDay === lastToday) currentDay = todayKey();
+    lastToday = todayKey(); renderDay();
+  }
+});
+
+drawSprites();
+renderAll();
