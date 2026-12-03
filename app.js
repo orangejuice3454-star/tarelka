@@ -631,9 +631,9 @@ function openAdd(meal, pre = {}) {
 
   const body = h('div', {},
     h('div', { class: 'top-actions' },
-      h('button', { class: 'btn', type: 'button', onclick: () => openPick(meal), disabled: state.products.length ? null : true }, 'Мои продукты'),
-      h('button', { class: 'btn', type: 'button', onclick: () => openBarcode(meal) }, 'Штрихкод'),
-      h('button', { class: 'btn', type: 'button', onclick: () => openDishPick(meal) }, 'Блюдо'),
+      h('button', { class: 'src-btn', type: 'button', onclick: () => openPick(meal), disabled: state.products.length ? null : true }, 'Мои продукты'),
+      h('button', { class: 'src-btn', type: 'button', onclick: () => openBarcode(meal) }, 'Штрихкод'),
+      h('button', { class: 'src-btn', type: 'button', onclick: () => openDishPick(meal) }, 'Блюдо'),
     ),
     pre.note ? h('p', { class: 'hint', style: 'margin:0 0 14px' }, pre.note) : null,
     h('label', { class: 'field' }, h('span', {}, 'Что съели'), name),
@@ -643,10 +643,8 @@ function openAdd(meal, pre = {}) {
       h('label', { class: 'field' }, h('span', {}, 'Белок на 100 г'), prot),
     ),
     avgNote,
-    h('div', { class: 'field-row' },
-      h('label', { class: 'field' }, h('span', {}, 'Сколько съели, г'), grams),
-      portionField,
-    ),
+    // поле «1 шт, г» в форме не показываем: вес штуки берётся из продукта или справочника (для кнопок «½ / 1 / 2 / 3 шт»)
+    h('label', { class: 'field' }, h('span', {}, 'Сколько съели, г'), grams),
     chips, calc, keepRow, err,
     h('button', { class: 'btn btn-primary btn-wide', type: 'button', onclick: add }, `Добавить ${m.to}`),
   );

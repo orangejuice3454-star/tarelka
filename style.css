@@ -280,6 +280,17 @@ h2 { font-size: 18px; color: var(--accent); }
 .picked b { font-size: 18px; overflow-wrap: anywhere; color: var(--accent); }
 .top-actions { display: grid; grid-template-columns: 1fr 1fr 1fr; gap: 8px; margin-bottom: 14px; }
 .top-actions .btn { padding: 0 6px; font-size: 14px; }
+/* маленькие кнопки-источники над формой: «Мои продукты», «Штрихкод», «Блюдо» — не похожи на поля ввода */
+.top-actions:has(.src-btn) { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 16px; }
+.src-btn {
+  min-height: 32px; padding: 0 10px;
+  border: 1px solid var(--accent-dark); border-radius: 0;
+  background: transparent; color: var(--accent-2);
+  font: inherit; font-size: 12.5px; font-weight: 700;
+  cursor: pointer;
+}
+.src-btn:active { border-color: var(--accent); color: var(--accent); }
+.src-btn:disabled { opacity: .4; cursor: default; }
 .section-label { font-size: 13px; color: var(--muted); margin: 14px 0 4px; }
 .scan-video { width: 100%; background: #000; margin-bottom: 12px; aspect-ratio: 4/3; object-fit: cover; border: var(--px) solid var(--line); }
 .tag { display: inline-block; font-size: 11px; padding: 0 6px; border: 1px solid var(--accent-dark); color: var(--accent-2); margin-left: 6px; vertical-align: 2px; }
