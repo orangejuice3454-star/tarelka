@@ -1200,10 +1200,10 @@ function renderWeightChart() {
     box.replaceChildren(h('div', { class: 'wchart-empty' }, all.length ? 'За этот срок записей веса нет' : 'Пока нет записей веса'));
     return;
   }
-  const W = 640, H = 280, L = 64, R = 20, T = 20, B = 40;
+  const W = 640, H = 300, L = 64, R = 34, T = 50, B = 44;
   const vals = pts.map(p => p.v).concat(goal ? [goal] : []);
   let lo = Math.min(...vals), hi = Math.max(...vals);
-  const pad = Math.max(0.5, (hi - lo) * 0.12);
+  const pad = Math.max(0.6, (hi - lo) * 0.15);
   lo -= pad; hi += pad;
   if (hi - lo < 2) { const c = (hi + lo) / 2; lo = c - 1; hi = c + 1; }
   const spanDays = Math.max(1, (fromKey(today) - fromKey(from)) / 864e5);
@@ -1219,9 +1219,27 @@ function renderWeightChart() {
   if (pts.length > 1) svg += `<polyline class="wc-line" points="${pts.map(p => `${x(p.k)},${y(p.v)}`).join(' ')}"/>`;
   const sz = pts.length > 45 ? 6 : 10;
   for (const p of pts) svg += `<rect class="wc-dot" x="${x(p.k) - sz / 2}" y="${y(p.v) - sz / 2}" width="${sz}" height="${sz}"><title>${shortDate(p.k)}: ${fmt1(p.v)} кг</title></rect>`;
-  const lp = pts[pts.length - 1];
-  const lx = Math.min(Math.max(x(lp.k), L + 40), W - R - 40);
-  svg += `<text x="${lx}" y="${y(lp.v) - 14}" text-anchor="middle" class="wc-last">${fmt1(lp.v)}</text>`;
+  // подпись текущего веса — на тёмной плашке; над точкой, а если линия приходит сверху или мало места — под ней
+  const lp = pts[pts.length - 1], prev = pts[pts.length - 2];
+  const txt = fmt1(lp.v), bw = txt.length * 15 + 16, bh = 32;
+  const px = x(lp.k), py = y(lp.v);
+  const bx = Math.min(Math.max(px - bw / 2, L), W - 4 - bw);
+  // сколько точек и отрезков линии попадёт под плашку — выбираем место, где их меньше
+  const hits = by => {
+    if (by < 2 || by + bh > H - B + 8) return 1e6;
+    let n = 0;
+    const inBox = (qx, qy) => qx >= bx - 8 && qx <= bx + bw + 8 && qy >= by - 8 && qy <= by + bh + 8;
+    for (let i = 0; i < pts.length; i++) {
+      const ax = x(pts[i].k), ay = y(pts[i].v);
+      if (inBox(ax, ay)) n++;
+      if (i) { const bx2 = x(pts[i - 1].k), by2 = y(pts[i - 1].v); if (inBox((ax + bx2) / 2, (ay + by2) / 2)) n++; }
+    }
+    return n;
+  };
+  const up = py - 14 - bh, down = py + 14;
+  const hu = hits(up) + (prev && prev.v > lp.v ? 1 : 0), hd = hits(down);
+  const by = hd < hu ? down : up;
+  svg += `<rect class="wc-last-bg" x="${bx}" y="${by}" width="${bw}" height="${bh}"/><text x="${bx + bw / 2}" y="${by + 24}" text-anchor="middle" class="wc-last">${txt}</text>`;
   box.innerHTML = `<svg viewBox="0 0 ${W} ${H}" role="img" aria-label="Изменение веса: ${pts.length} записей, последняя ${fmt1(lp.v)} кг">${svg}</svg>`;
 }
 

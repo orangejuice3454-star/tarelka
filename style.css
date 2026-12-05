@@ -394,6 +394,7 @@ h2 { font-size: 18px; color: var(--accent); }
 .wc-line { fill: none; stroke: var(--accent); stroke-width: 4; stroke-linejoin: miter; }
 .wc-dot { fill: var(--accent-2); stroke: #000; stroke-width: 2; }
 .wc-last { fill: var(--text); font: 800 24px var(--font); }
+.wc-last-bg { fill: #0C0C0C; stroke: var(--accent); stroke-width: 2; }
 .wsum { margin: 12px 0 0 !important; font-size: 14px; color: var(--muted); }
 .list-title { margin: 18px 0 10px; }
 .week { margin-bottom: 4px; }
