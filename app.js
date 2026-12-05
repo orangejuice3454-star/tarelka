@@ -59,6 +59,15 @@ function normalize(d) {
 }
 let state = load();
 function save() { localStorage.setItem(STORE_KEY, JSON.stringify(state)); }
+/* Свёрнутые приёмы пищи (Завтрак, Обед…) — отдельно от данных, в копию не попадает. */
+const FOLD_KEY = 'tarelka.folded';
+let folded = new Set();
+try { folded = new Set(JSON.parse(localStorage.getItem(FOLD_KEY)) || []); } catch (_) {}
+function setFolded(id, on) {
+  on ? folded.add(id) : folded.delete(id);
+  localStorage.setItem(FOLD_KEY, JSON.stringify([...folded]));
+}
+const recordsWord = n => n % 10 === 1 && n % 100 !== 11 ? 'запись' : n % 10 >= 2 && n % 10 <= 4 && (n % 100 < 12 || n % 100 > 14) ? 'записи' : 'записей';
 
 /* ---------- мелочи ---------- */
 function num(v) {
@@ -101,8 +110,8 @@ function dayTitle(k) {
   return s.charAt(0).toUpperCase() + s.slice(1);
 }
 const portionCalc = (p, grams) => ({ kcal: p.kcal * grams / 100, protein: p.protein * grams / 100 });
-const calcText = (per100, grams) => {
-  if (!(grams > 0)) return 'Впишите, сколько граммов съели';
+const calcText = (per100, grams, quiet) => {
+  if (!(grams > 0)) return quiet ? '' : 'Впишите, сколько граммов съели';
   if (!(per100.kcal >= 0) || !(per100.protein >= 0)) return 'Впишите ккал и белок на 100 г';
   const c = portionCalc(per100, grams);
   return `${fmt(c.kcal)} ккал, белок ${fmt1(c.protein)} г`;
@@ -300,16 +309,26 @@ function renderDay() {
   for (const m of MEALS) {
     const mine = list.filter(e => e.meal === m.id);
     const t = tot.byMeal[m.id];
-    const card = h('section', { class: 'meal', style: `--meal:${m.color}`, 'aria-label': m.name },
+    const isFolded = mine.length > 0 && folded.has(m.id);
+    const card = h('section', { class: 'meal' + (isFolded ? ' is-folded' : ''), style: `--meal:${m.color}`, 'aria-label': m.name },
       h('div', { class: 'meal-head' },
-        h('div', { class: 'grow' },
-          h('div', { class: 'meal-name' }, m.name),
-          h('div', { class: 'meal-sum' }, mine.length ? `${fmt(t.kcal)} ккал, белок ${fmt1(t.protein)} г` : ''),
-        ),
+        mine.length
+          ? h('button', {
+              class: 'grow meal-toggle', 'aria-expanded': isFolded ? 'false' : 'true',
+              'aria-label': `${m.name}: ${isFolded ? 'развернуть' : 'свернуть'} список`,
+              onclick: () => { setFolded(m.id, !isFolded); renderDay(); },
+            },
+              h('div', { class: 'meal-name' }, h('span', { class: 'fold-mark', 'aria-hidden': 'true' }, isFolded ? '▸' : '▾'), m.name),
+              h('div', { class: 'meal-sum' }, `${fmt(t.kcal)} ккал, белок ${fmt1(t.protein)} г` + (isFolded ? ` · ${mine.length} ${recordsWord(mine.length)}` : '')),
+            )
+          : h('div', { class: 'grow' },
+              h('div', { class: 'meal-name' }, m.name),
+              h('div', { class: 'meal-sum' }, ''),
+            ),
         h('button', { class: 'add-btn', onclick: () => openAdd(m.id), 'aria-label': `Добавить ${m.to}` }, '+ Добавить'),
       ),
     );
-    if (mine.length) {
+    if (mine.length && !isFolded) {
       card.append(h('ul', { class: 'entries' }, mine.map(e => {
         const c = portionCalc(e, e.grams);
         return h('li', { class: 'entry-row' },
@@ -546,7 +565,7 @@ function openAdd(meal, pre = {}) {
   };
 
   const upd = () => {
-    calc.textContent = calcText({ kcal: num(kcal.value), protein: num(prot.value) }, num(grams.value));
+    calc.textContent = calcText({ kcal: num(kcal.value), protein: num(prot.value) }, num(grams.value), true);
     const po = num(portion.value);
     portionLabel.textContent = `1 ${unit}, г`;
     const dish = picked && picked.dish ? picked : null;
@@ -624,6 +643,7 @@ function openAdd(meal, pre = {}) {
       dish: !!(prod && prod.dish),
     });
     if (prod) state.recent = [prod.id, ...state.recent.filter(id => id !== prod.id)].slice(0, 30);
+    setFolded(meal, false);
     save(); closeSheet(); renderDay();
     toast(`${n} — добавлено ${m.to}${saved}`);
   };
