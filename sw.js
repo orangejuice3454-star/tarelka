@@ -1,6 +1,6 @@
 /* Service worker «Тарелки»: хранит файлы приложения в телефоне, чтобы оно открывалось без интернета.
    ВАЖНО: при каждой выкладке повышать VERSION, иначе телефон покажет старую версию. */
-const VERSION = 'v4';
+const VERSION = 'v5';
 const CACHE = 'tarelka-' + VERSION;
 const FILES = [
   './', './index.html', './style.css', './app.js', './spravochnik.js',

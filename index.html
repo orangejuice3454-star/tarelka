@@ -51,13 +51,6 @@
       <div class="meals-col">
         <div id="meals"></div>
 
-        <section class="week" aria-labelledby="week-title">
-          <div class="week-head">
-            <h2 id="week-title">Неделя</h2>
-            <span id="week-avg" class="muted"></span>
-          </div>
-          <div class="week-bars" id="week-bars"></div>
-        </section>
       </div>
     </div>
   </section>
@@ -83,12 +76,59 @@
     <div class="empty" id="dishes-empty"><b>Блюд пока нет</b>Соберите блюдо из ингредиентов: укажите, что и сколько положили, и вес готового блюда. Потом его можно добавлять в приёмы пищи кнопкой «Блюдо».</div>
   </section>
 
+  <!-- Статистика -->
+  <section id="screen-stats" class="screen" hidden aria-label="Статистика">
+    <header class="page-head"><h1>Статистика</h1></header>
+    <div class="stats-grid">
+      <div>
+        <form class="panel" id="weight-form" novalidate>
+          <h2>Вес</h2>
+          <div class="field-row">
+            <label class="field">
+              <span>Дата</span>
+              <input type="date" id="weight-date" required>
+            </label>
+            <label class="field">
+              <span>Вес, кг</span>
+              <input type="text" inputmode="decimal" id="weight-val" placeholder="82,4" autocomplete="off">
+            </label>
+          </div>
+          <button class="btn btn-primary" type="submit" id="weight-save">Записать вес</button>
+        </form>
+
+        <section class="panel" aria-labelledby="wchart-title">
+          <h2 id="wchart-title">Изменение веса</h2>
+          <div class="seg" id="weight-range" role="group" aria-label="Срок">
+            <button type="button" data-range="7">Неделя</button>
+            <button type="button" data-range="30">Месяц</button>
+            <button type="button" data-range="90">3 мес.</button>
+            <button type="button" data-range="all">Всё</button>
+          </div>
+          <div id="weight-chart" class="wchart"></div>
+          <p id="weight-summary" class="wsum"></p>
+        </section>
+      </div>
+      <div>
+        <section class="week" aria-labelledby="week-title">
+          <div class="week-head">
+            <h2 id="week-title">Калории за неделю</h2>
+            <span id="week-avg" class="muted"></span>
+          </div>
+          <div class="week-bars" id="week-bars"></div>
+        </section>
+
+        <h2 class="list-title" id="weight-list-title">Записи веса</h2>
+        <ul class="list" id="weight-list"></ul>
+      </div>
+    </div>
+  </section>
+
   <!-- Настройки -->
   <section id="screen-settings" class="screen" hidden aria-label="Настройки">
     <header class="page-head"><h1>Настройки</h1></header>
 
     <form class="panel" id="goals-form">
-      <h2>Цель на день</h2>
+      <h2>Цели</h2>
       <label class="field">
         <span>Калории, ккал</span>
         <input type="number" inputmode="numeric" id="goal-kcal" min="500" max="10000" step="10" required>
@@ -97,7 +137,11 @@
         <span>Белок, г</span>
         <input type="number" inputmode="numeric" id="goal-protein" min="10" max="500" step="1" required>
       </label>
-      <button class="btn btn-primary" type="submit">Сохранить цель</button>
+      <label class="field">
+        <span>Вес, кг (необязательно)</span>
+        <input type="text" inputmode="decimal" id="goal-weight" placeholder="например, 78" autocomplete="off">
+      </label>
+      <button class="btn btn-primary" type="submit">Сохранить цели</button>
     </form>
 
     <div class="panel">
@@ -115,6 +159,7 @@
     <button class="tab is-active" data-screen="day">Сегодня</button>
     <button class="tab" data-screen="products">Продукты</button>
     <button class="tab" data-screen="dishes">Блюда</button>
+    <button class="tab" data-screen="stats">Статистика</button>
     <button class="tab" data-screen="settings">Настройки</button>
   </nav>
 </div>

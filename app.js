@@ -17,7 +17,7 @@ const AVERAGES = (window.SPRAVOCHNIK || []).map(([name, kcal, protein, portion, 
 
 /* ---------- данные ---------- */
 function emptyState() {
-  return { version: 1, goals: { kcal: 2200, protein: 140 }, products: [], entries: {}, recent: [] };
+  return { version: 1, goals: { kcal: 2200, protein: 140, weight: null }, products: [], entries: {}, recent: [], weights: {} };
 }
 function load() {
   try {
@@ -35,6 +35,14 @@ function normalize(d) {
   if (!Array.isArray(d.products) || typeof d.entries !== 'object' || d.entries === null) throw new Error('Это не копия Тарелки');
   s.goals.kcal = num(d.goals && d.goals.kcal) || s.goals.kcal;
   s.goals.protein = num(d.goals && d.goals.protein) || s.goals.protein;
+  const gw = num(d.goals && d.goals.weight);
+  s.goals.weight = gw >= 20 && gw <= 400 ? gw : null;
+  if (d.weights && typeof d.weights === 'object') {
+    for (const [day, w] of Object.entries(d.weights)) {
+      const v = num(w);
+      if (/^\d{4}-\d{2}-\d{2}$/.test(day) && v >= 20 && v <= 400) s.weights[day] = Math.round(v * 10) / 10;
+    }
+  }
   s.products = d.products.filter(p => p && p.id && p.name).map(p => ({
     id: String(p.id), name: String(p.name), kcal: num(p.kcal) || 0, protein: num(p.protein) || 0,
     portion: num(p.portion) || null, unit: p.unit ? String(p.unit) : 'шт',
@@ -353,14 +361,13 @@ function renderDay() {
     }
     meals.append(card);
   }
-  renderWeek();
 }
 
 function renderWeek() {
   const wrap = $('#week-bars');
   wrap.replaceChildren();
   const days = [];
-  for (let i = 6; i >= 0; i--) days.push(addDays(currentDay, -i));
+  for (let i = 6; i >= 0; i--) days.push(addDays(todayKey(), -i));
   const vals = days.map(k => dayTotals(k));
   const goal = state.goals.kcal;
   const max = Math.max(goal * 1.15, ...vals.map(v => v.kcal));
@@ -373,10 +380,10 @@ function renderWeek() {
     const label = fromKey(k).toLocaleDateString('ru-RU', { weekday: 'short' }).replace('.', '');
     const cls = ['wday'];
     if (v.count) cls.push(v.kcal > goal * 1.05 ? 'is-over' : 'is-ok');
-    if (k === currentDay) cls.push('is-current');
+    if (k === todayKey()) cls.push('is-current');
     wrap.append(h('button', {
       class: cls.join(' '),
-      onclick: () => { currentDay = k; renderDay(); },
+      onclick: () => { currentDay = k; show('day'); },
       'aria-label': `${dayTitle(k)}: ${v.count ? fmt(v.kcal) + ' ккал' : 'нет записей'}`,
     },
       h('span', { class: 'wv' }, v.count ? fmt(v.kcal) : ''),
@@ -1117,10 +1124,112 @@ function renderDishes() {
   $('#dishes-hint').hidden = !items.length;
 }
 
+/* ---------- экран «Статистика»: вес ---------- */
+let weightRange = localStorage.getItem('tarelka.wrange') || '30';
+const shortDate = k => fromKey(k).toLocaleDateString('ru-RU', { day: 'numeric', month: 'short' }).replace('.', '');
+const signed = n => (n > 0 ? '+' : n < 0 ? '−' : '') + fmt1(Math.abs(n));
+function renderStats() {
+  renderWeek();
+  const date = $('#weight-date');
+  date.max = todayKey();
+  if (!date.value || date.value > todayKey()) date.value = todayKey();
+  syncWeightForm();
+  document.querySelectorAll('#weight-range button').forEach(b => {
+    const on = b.dataset.range === weightRange;
+    b.classList.toggle('is-on', on); b.setAttribute('aria-pressed', on ? 'true' : 'false');
+  });
+  renderWeightChart();
+  renderWeightList();
+}
+/* Если на выбранную дату вес уже записан — подставляем его, кнопка «Обновить». */
+function syncWeightForm() {
+  const w = state.weights[$('#weight-date').value];
+  $('#weight-val').value = w ? inputNum(w) : '';
+  $('#weight-save').textContent = w ? 'Обновить вес' : 'Записать вес';
+}
+function saveWeight() {
+  const day = $('#weight-date').value, v = num($('#weight-val').value);
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(day) || day > todayKey()) { toast('Выберите дату — сегодня или раньше'); return; }
+  if (!(v >= 20 && v <= 400)) { toast('Вес — число от 20 до 400 кг, например 82,4'); return; }
+  state.weights[day] = Math.round(v * 10) / 10;
+  save(); renderStats();
+  toast(`Вес ${fmt1(state.weights[day])} кг — ${day === todayKey() ? 'сегодня' : shortDate(day)}`);
+}
+function deleteWeight(day) {
+  const was = state.weights[day];
+  if (was === undefined) return;
+  delete state.weights[day]; save(); renderStats();
+  toast(`Удалено: ${shortDate(day)}, ${fmt1(was)} кг`, {
+    label: 'Вернуть', run: () => { state.weights[day] = was; save(); renderStats(); toast('Запись возвращена'); },
+  });
+}
+function renderWeightList() {
+  const days = Object.keys(state.weights).sort().reverse().slice(0, 14);
+  $('#weight-list-title').hidden = !days.length;
+  $('#weight-list').replaceChildren(...days.map((k, i) => {
+    const prev = Object.keys(state.weights).sort().reverse()[i + 1];
+    const diff = prev ? state.weights[k] - state.weights[prev] : null;
+    return h('li', { class: 'item-row' },
+      h('button', { class: 'list-item', onclick: () => { $('#weight-date').value = k; syncWeightForm(); $('#weight-form').scrollIntoView({ behavior: 'smooth', block: 'start' }); } },
+        h('span', { class: 'grow' },
+          h('span', { class: 'title' }, `${fmt1(state.weights[k])} кг`),
+          h('span', { class: 'meta' }, dayTitle(k) + (diff !== null && Math.abs(diff) >= 0.05 ? ` · ${signed(diff)} кг` : '')),
+        ),
+      ),
+      h('button', { class: 'del-btn', onclick: () => deleteWeight(k), 'aria-label': `Удалить вес за ${shortDate(k)}` }, '✕'),
+    );
+  }));
+}
+/* Диаграмма веса: точки по дням, линия цели. Рисуем сами (SVG), без библиотек. */
+function renderWeightChart() {
+  const box = $('#weight-chart'), sum = $('#weight-summary');
+  const all = Object.keys(state.weights).sort();
+  const today = todayKey();
+  const from = weightRange === 'all' ? (all[0] || today) : addDays(today, -(Number(weightRange) - 1));
+  const pts = all.filter(k => k >= from && k <= today).map(k => ({ k, v: state.weights[k] }));
+  const goal = state.goals.weight;
+  const last = all.length ? state.weights[all[all.length - 1]] : null;
+
+  if (last === null) sum.textContent = 'Запишите вес — здесь появится, сколько осталось до цели.';
+  else if (!goal) sum.textContent = `Сейчас ${fmt1(last)} кг. Цель по весу можно задать в «Настройках».`;
+  else {
+    const d = Math.round((goal - last) * 10) / 10;
+    sum.textContent = `Сейчас ${fmt1(last)} кг · цель ${fmt1(goal)} кг · ` + (d === 0 ? 'цель достигнута' : `осталось ${d < 0 ? 'сбросить' : 'набрать'} ${fmt1(Math.abs(d))} кг`);
+  }
+  if (!pts.length) {
+    box.replaceChildren(h('div', { class: 'wchart-empty' }, all.length ? 'За этот срок записей веса нет' : 'Пока нет записей веса'));
+    return;
+  }
+  const W = 640, H = 280, L = 64, R = 20, T = 20, B = 40;
+  const vals = pts.map(p => p.v).concat(goal ? [goal] : []);
+  let lo = Math.min(...vals), hi = Math.max(...vals);
+  const pad = Math.max(0.5, (hi - lo) * 0.12);
+  lo -= pad; hi += pad;
+  if (hi - lo < 2) { const c = (hi + lo) / 2; lo = c - 1; hi = c + 1; }
+  const spanDays = Math.max(1, (fromKey(today) - fromKey(from)) / 864e5);
+  const x = k => pts.length === 1 && from === today ? L + (W - L - R) / 2 : L + ((fromKey(k) - fromKey(from)) / 864e5) / spanDays * (W - L - R);
+  const y = v => T + (hi - v) / (hi - lo) * (H - T - B);
+  const step = [0.5, 1, 2, 5, 10, 20].find(s => (hi - lo) / s <= 5) || 50;
+  let svg = '';
+  for (let g = Math.ceil(lo / step) * step; g <= hi; g += step) {
+    svg += `<line x1="${L}" x2="${W - R}" y1="${y(g)}" y2="${y(g)}" class="wc-grid"/><text x="${L - 10}" y="${y(g) + 7}" text-anchor="end" class="wc-ax">${fmt1(g)}</text>`;
+  }
+  if (goal) svg += `<line x1="${L}" x2="${W - R}" y1="${y(goal)}" y2="${y(goal)}" class="wc-goal"/><text x="${W - R}" y="${y(goal) - 8}" text-anchor="end" class="wc-goal-t">цель ${fmt1(goal)}</text>`;
+  svg += `<text x="${L}" y="${H - 8}" class="wc-ax">${shortDate(from)}</text><text x="${W - R}" y="${H - 8}" text-anchor="end" class="wc-ax">${shortDate(today)}</text>`;
+  if (pts.length > 1) svg += `<polyline class="wc-line" points="${pts.map(p => `${x(p.k)},${y(p.v)}`).join(' ')}"/>`;
+  const sz = pts.length > 45 ? 6 : 10;
+  for (const p of pts) svg += `<rect class="wc-dot" x="${x(p.k) - sz / 2}" y="${y(p.v) - sz / 2}" width="${sz}" height="${sz}"><title>${shortDate(p.k)}: ${fmt1(p.v)} кг</title></rect>`;
+  const lp = pts[pts.length - 1];
+  const lx = Math.min(Math.max(x(lp.k), L + 40), W - R - 40);
+  svg += `<text x="${lx}" y="${y(lp.v) - 14}" text-anchor="middle" class="wc-last">${fmt1(lp.v)}</text>`;
+  box.innerHTML = `<svg viewBox="0 0 ${W} ${H}" role="img" aria-label="Изменение веса: ${pts.length} записей, последняя ${fmt1(lp.v)} кг">${svg}</svg>`;
+}
+
 /* ---------- экран «Настройки» ---------- */
 function renderSettings() {
   $('#goal-kcal').value = state.goals.kcal;
   $('#goal-protein').value = state.goals.protein;
+  $('#goal-weight').value = state.goals.weight ? inputNum(state.goals.weight) : '';
 }
 function exportData() {
   const blob = new Blob([JSON.stringify(state, null, 2)], { type: 'application/json' });
@@ -1135,7 +1244,8 @@ function importData(file) {
     try {
       const data = normalize(JSON.parse(reader.result));
       const days = Object.keys(data.entries).length;
-      if (!confirm(`Заменить текущие данные копией? В копии ${data.products.length} продуктов и записи за ${days} дн.`)) return;
+      const wn = Object.keys(data.weights).length;
+      if (!confirm(`Заменить текущие данные копией? В копии ${data.products.length} продуктов, записи еды за ${days} дн.${wn ? ` и ${wn} записей веса` : ''}.`)) return;
       state = data; save();
       renderAll();
       toast('Копия загружена');
@@ -1148,7 +1258,7 @@ function importData(file) {
 
 /* ---------- переключение экранов ---------- */
 function show(screen) {
-  for (const s of ['day', 'products', 'dishes', 'settings']) $('#screen-' + s).hidden = s !== screen;
+  for (const s of ['day', 'products', 'dishes', 'stats', 'settings']) $('#screen-' + s).hidden = s !== screen;
   document.querySelectorAll('.tab').forEach(t => {
     const on = t.dataset.screen === screen;
     t.classList.toggle('is-active', on);
@@ -1157,10 +1267,11 @@ function show(screen) {
   if (screen === 'products') renderProducts();
   if (screen === 'dishes') renderDishes();
   if (screen === 'settings') renderSettings();
+  if (screen === 'stats') renderStats();
   if (screen === 'day') renderDay();
   window.scrollTo(0, 0);
 }
-function renderAll() { renderDay(); renderProducts(); renderDishes(); renderSettings(); }
+function renderAll() { renderDay(); renderProducts(); renderDishes(); renderStats(); renderSettings(); }
 
 document.querySelectorAll('.tab').forEach(t => t.addEventListener('click', () => show(t.dataset.screen)));
 $('#prev-day').addEventListener('click', () => { currentDay = addDays(currentDay, -1); renderDay(); });
@@ -1175,18 +1286,26 @@ $('#new-dish-top').addEventListener('click', () => openDish());
 $('#goals-form').addEventListener('submit', e => {
   e.preventDefault();
   const k = num($('#goal-kcal').value), p = num($('#goal-protein').value);
+  const wRaw = $('#goal-weight').value.trim(), w = num(wRaw);
   if (!(k >= 500 && k <= 10000) || !(p >= 10 && p <= 500)) { toast('Цель: калории от 500 до 10 000, белок от 10 до 500 г'); return; }
-  state.goals = { kcal: Math.round(k), protein: Math.round(p) };
-  save(); renderDay(); toast('Цель сохранена');
+  if (wRaw && !(w >= 20 && w <= 400)) { toast('Цель по весу — от 20 до 400 кг, или оставьте поле пустым'); return; }
+  state.goals = { kcal: Math.round(k), protein: Math.round(p), weight: wRaw ? Math.round(w * 10) / 10 : null };
+  save(); renderDay(); renderStats(); toast('Цели сохранены');
 });
 $('#export-btn').addEventListener('click', exportData);
+$('#weight-form').addEventListener('submit', e => { e.preventDefault(); saveWeight(); });
+$('#weight-date').addEventListener('change', syncWeightForm);
+$('#weight-range').addEventListener('click', e => {
+  const b = e.target.closest('button[data-range]'); if (!b) return;
+  weightRange = b.dataset.range; localStorage.setItem('tarelka.wrange', weightRange); renderStats();
+});
 $('#import-btn').addEventListener('click', () => $('#import-file').click());
 $('#import-file').addEventListener('change', e => { const f = e.target.files[0]; if (f) importData(f); e.target.value = ''; });
 let lastToday = todayKey();
 document.addEventListener('visibilitychange', () => {
   if (document.visibilityState === 'visible' && todayKey() !== lastToday) {
     if (currentDay === lastToday) currentDay = todayKey();
-    lastToday = todayKey(); renderDay();
+    lastToday = todayKey(); renderDay(); $('#weight-date').value = ''; renderStats();
   }
 });
 
