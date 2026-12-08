@@ -177,6 +177,14 @@
 
 <div class="toast" id="toast" role="status" aria-live="polite"></div>
 
+<!-- Сканер штрихкодов для Safari (там нет своего): barcode-detector 3.2.5 + zxing-wasm 3.1.8, MIT, проверены 08.12.2026.
+     Файл-распознаватель берём из своей папки vendor/, а не из интернета. -->
+<script src="vendor/barcode-detector.js"></script>
+<script>
+  if (window.BarcodeDetectionAPI) BarcodeDetectionAPI.prepareZXingModule({
+    overrides: { locateFile: (path, prefix) => path.endsWith('.wasm') ? new URL('vendor/' + path, location.href).href : prefix + path },
+  });
+</script>
 <script src="spravochnik.js"></script>
 <script src="app.js"></script>
 <script>

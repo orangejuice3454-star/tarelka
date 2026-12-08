@@ -1,10 +1,10 @@
 /* Service worker «Тарелки»: хранит файлы приложения в телефоне, чтобы оно открывалось без интернета.
    ВАЖНО: при каждой выкладке повышать VERSION, иначе телефон покажет старую версию. */
-const VERSION = 'v9';
+const VERSION = 'v10';
 const CACHE = 'tarelka-' + VERSION;
 const FILES = [
   './', './index.html', './style.css', './app.js', './spravochnik.js',
-  './manifest.webmanifest', './icons/icon-180.png', './icons/icon-192.png', './icons/icon-512.png', './icons/icon.svg',
+  './manifest.webmanifest', './vendor/barcode-detector.js', './vendor/zxing_reader.wasm', './icons/icon-180.png', './icons/icon-192.png', './icons/icon-512.png', './icons/icon.svg',
 ];
 
 self.addEventListener('install', e => {

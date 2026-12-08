@@ -1069,14 +1069,21 @@ function openBarcode(meal) {
   findBtn.addEventListener('click', find);
   code.addEventListener('keydown', e => { if (e.key === 'Enter') find(); });
 
+  // Камера: на iPhone распознаёт подключённый сканер из vendor/ (в Safari своего нет), в Chrome — встроенный
   let camBtn = null;
+  const scanHint = h('p', { class: 'hint', hidden: true, style: 'margin:0 0 12px' }, 'Наведите камеру на штрихкод — продукт найдётся сам.');
+  const stopScan = () => { stopCam(); video.hidden = true; scanHint.hidden = true; if (camBtn) { camBtn.textContent = 'Сканировать'; camBtn.disabled = false; } };
   if ('BarcodeDetector' in window && navigator.mediaDevices && navigator.mediaDevices.getUserMedia) {
-    camBtn = h('button', { class: 'btn' }, 'Камера');
+    camBtn = h('button', { class: 'btn btn-primary btn-wide', style: 'margin-bottom:14px' }, 'Сканировать');
     camBtn.addEventListener('click', async () => {
+      if (scanning) return stopScan();
+      err.hidden = true;
+      camBtn.disabled = true; camBtn.textContent = 'Включаю камеру…';
       try {
         const det = new BarcodeDetector({ formats: ['ean_13', 'ean_8', 'upc_a', 'upc_e'] });
         stream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: 'environment' } });
-        video.srcObject = stream; video.hidden = false; await video.play();
+        video.srcObject = stream; video.hidden = false; scanHint.hidden = false; await video.play();
+        camBtn.disabled = false; camBtn.textContent = 'Остановить камеру';
         scanning = true;
         const tick = async () => {
           if (!scanning) return;
@@ -1088,19 +1095,28 @@ function openBarcode(meal) {
         };
         tick();
       } catch (e) {
-        stopCam(); video.hidden = true;
-        err.textContent = 'Камера недоступна. Впишите цифры штрихкода вручную.'; err.hidden = false;
+        console.warn('Камера', e);
+        stopScan();
+        err.textContent = e && e.name === 'NotAllowedError'
+          ? 'Нет разрешения на камеру. Разрешите доступ к камере (на iPhone: Настройки → Safari → Камера) или впишите цифры вручную.'
+          : 'Камера недоступна. Впишите цифры штрихкода вручную.';
+        err.hidden = false;
       }
     });
   }
+  if (camBtn) code.removeAttribute('autofocus'); // есть камера — не открываем сразу клавиатуру
   const body = h('div', {},
-    h('p', { class: 'hint', style: 'margin:0 0 14px' }, 'Впишите цифры под полосками штрихкода. Сначала ищем в «Моих продуктах», потом в открытой базе Open Food Facts.'),
+    h('p', { class: 'hint', style: 'margin:0 0 14px' }, camBtn
+      ? 'Отсканируйте штрихкод камерой или впишите цифры под полосками. Сначала ищем в «Моих продуктах», потом в открытой базе Open Food Facts.'
+      : 'Впишите цифры под полосками штрихкода. Сначала ищем в «Моих продуктах», потом в открытой базе Open Food Facts.'),
+    camBtn,
+    scanHint,
     video,
     h('label', { class: 'field' }, h('span', {}, 'Штрихкод'), code),
     err,
     h('div', { class: 'sheet-actions' },
       h('button', { class: 'btn', onclick: () => { stopCam(); openAdd(meal); } }, 'Назад'),
-      camBtn, findBtn,
+      findBtn,
     ),
   );
   openSheet('Штрихкод', body, stopCam);
