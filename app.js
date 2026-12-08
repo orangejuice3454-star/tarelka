@@ -603,10 +603,11 @@ function openAdd(meal, pre = {}) {
     picked = p.mine ? state.products.find(x => x.id === p.id) : null;
     barcode = picked ? picked.barcode : '';
     // из справочника — средний вес 1 шт/порции (если он там есть); свой продукт и прочее — 0
-    grams.value = inputNum(!p.mine && p.avg && p.portion ? p.portion : 0);
+    const g0 = !p.mine && p.avg && p.portion ? p.portion : 0;
+    grams.value = g0 ? inputNum(g0) : ''; // пусто с серым «0»: курсор уже в поле, сразу пишешь граммы
     upd();
     grams.focus();
-    grams.select();
+    grams.setSelectionRange(grams.value.length, grams.value.length); // курсор в конце, без выделения
   };
   const sugg = makeSuggest(name, fillFrom);
   sugg.setFilled(src.name);
@@ -617,8 +618,10 @@ function openAdd(meal, pre = {}) {
   });
   for (const i of [kcal, prot]) i.addEventListener('input', () => { avg = false; upd(); });
   for (const i of [grams, portion]) i.addEventListener('input', upd);
-  // 0 выделяется при нажатии на поле — новая цифра сразу заменяет его
-  grams.addEventListener('focus', () => grams.select());
+  // 0 исчезает при нажатии на поле (без выделения) — сразу пишешь своё; ушёл с пустым полем — снова 0
+  grams.placeholder = '0';
+  grams.addEventListener('focus', () => { if (grams.value.trim() === '0') grams.value = ''; });
+  grams.addEventListener('blur', () => { if (!grams.value.trim()) grams.value = '0'; });
 
   const fail = msg => { err.textContent = msg; err.hidden = false; };
   const add = () => {
