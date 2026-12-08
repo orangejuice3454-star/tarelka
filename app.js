@@ -528,7 +528,7 @@ function makeSuggest(input, onPick) {
 }
 
 /* ---------- добавить еду (форма по умолчанию) ----------
-   pre: { product } — продукт из базы, или { name, kcal, protein, portion, unit, barcode, avg, note } */
+   pre: { product } — продукт из базы, или { name, kcal, protein, portion, unit, barcode, avg, note }; fromBarcode — пришёл по штрихкоду */
 function openAdd(meal, pre = {}) {
   const m = MEAL[meal];
   const src = pre.product || pre;
@@ -540,7 +540,8 @@ function openAdd(meal, pre = {}) {
   const name = h('input', { type: 'text', value: src.name || '', autocomplete: 'off', autofocus: !src.name, placeholder: 'Например, творог 5% или яблоко' });
   const kcal = h('input', { type: 'text', inputmode: 'decimal', value: inputNum(src.kcal) });
   const prot = h('input', { type: 'text', inputmode: 'decimal', value: inputNum(src.protein) });
-  const startGrams = 0; // по просьбе Айнура: граммы всегда начинаются с 0 (не 100 и не прошлое значение)
+  // граммы при открытии: продукт по штрихкоду — порция с упаковки (нет — 100 г); остальное — 0
+  const startGrams = pre.fromBarcode && src.name ? (src.portion || 100) : 0;
   const grams = h('input', { type: 'text', inputmode: 'decimal', value: inputNum(startGrams), autofocus: !!src.name });
   const portion = h('input', { type: 'text', inputmode: 'decimal', value: inputNum(src.portion), placeholder: 'необязательно' });
   const chips = h('div', { class: 'chips' });
@@ -601,7 +602,8 @@ function openAdd(meal, pre = {}) {
     avg = !!p.avg;
     picked = p.mine ? state.products.find(x => x.id === p.id) : null;
     barcode = picked ? picked.barcode : '';
-    grams.value = inputNum(0);
+    // из справочника — средний вес 1 шт/порции (если он там есть); свой продукт и прочее — 0
+    grams.value = inputNum(!p.mine && p.avg && p.portion ? p.portion : 0);
     upd();
     grams.focus();
     grams.select();
@@ -1045,12 +1047,12 @@ function openBarcode(meal) {
     if (c.length < 8) { err.textContent = 'В штрихкоде обычно 8 или 13 цифр — проверьте ещё раз.'; err.hidden = false; return; }
     stopCam();
     const mine = state.products.find(p => p.barcode === c);
-    if (mine) { toast('Нашёлся в «Моих продуктах»'); return openAdd(meal, { product: mine }); }
+    if (mine) { toast('Нашёлся в «Моих продуктах»'); return openAdd(meal, { product: mine, fromBarcode: true }); }
     findBtn.disabled = true; findBtn.textContent = 'Ищу…';
     try {
       const found = await lookupBarcode(c);
       if (!found) openAdd(meal, { barcode: c, note: 'В открытой базе этого штрихкода нет. Впишите данные с упаковки — в следующий раз продукт найдётся сразу.' });
-      else openAdd(meal, { ...found, barcode: c, note: 'Нашлось в открытой базе Open Food Facts. Сверьте цифры с упаковкой.' });
+      else openAdd(meal, { ...found, barcode: c, fromBarcode: true, note: 'Нашлось в открытой базе Open Food Facts. Сверьте цифры с упаковкой.' });
     } catch (e) {
       console.warn('Поиск по штрихкоду не удался', e);
       err.replaceChildren(
