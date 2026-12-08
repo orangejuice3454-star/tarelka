@@ -540,7 +540,7 @@ function openAdd(meal, pre = {}) {
   const name = h('input', { type: 'text', value: src.name || '', autocomplete: 'off', autofocus: !src.name, placeholder: 'Например, творог 5% или яблоко' });
   const kcal = h('input', { type: 'text', inputmode: 'decimal', value: inputNum(src.kcal) });
   const prot = h('input', { type: 'text', inputmode: 'decimal', value: inputNum(src.protein) });
-  const startGrams = lastGrams(picked && picked.id) || src.portion || (src.name ? 100 : '');
+  const startGrams = 0; // по просьбе Айнура: граммы всегда начинаются с 0 (не 100 и не прошлое значение)
   const grams = h('input', { type: 'text', inputmode: 'decimal', value: inputNum(startGrams), autofocus: !!src.name });
   const portion = h('input', { type: 'text', inputmode: 'decimal', value: inputNum(src.portion), placeholder: 'необязательно' });
   const chips = h('div', { class: 'chips' });
@@ -601,7 +601,7 @@ function openAdd(meal, pre = {}) {
     avg = !!p.avg;
     picked = p.mine ? state.products.find(x => x.id === p.id) : null;
     barcode = picked ? picked.barcode : '';
-    grams.value = inputNum(lastGrams(picked && picked.id) || p.portion || 100);
+    grams.value = inputNum(0);
     upd();
     grams.focus();
     grams.select();
@@ -615,6 +615,8 @@ function openAdd(meal, pre = {}) {
   });
   for (const i of [kcal, prot]) i.addEventListener('input', () => { avg = false; upd(); });
   for (const i of [grams, portion]) i.addEventListener('input', upd);
+  // 0 выделяется при нажатии на поле — новая цифра сразу заменяет его
+  grams.addEventListener('focus', () => grams.select());
 
   const fail = msg => { err.textContent = msg; err.hidden = false; };
   const add = () => {
