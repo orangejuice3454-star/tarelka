@@ -398,3 +398,17 @@ h2 { font-size: 18px; color: var(--accent); }
 .wsum { margin: 12px 0 0 !important; font-size: 14px; color: var(--muted); }
 .list-title { margin: 18px 0 10px; }
 .week { margin-bottom: 4px; }
+
+/* ---------- облако и вход ---------- */
+.cloud-status { color: var(--accent-2); margin: 8px 0; }
+.cloud-status.is-warn { color: var(--over); }
+#cloud-panel p { margin: 0 0 10px; }
+.login { position: fixed; inset: 0; z-index: 40; background: var(--bg); overflow-y: auto;
+  display: flex; align-items: center; justify-content: center; padding: 20px 16px calc(20px + var(--safe-b)); }
+.login-box { width: 100%; max-width: 400px; margin: 0; }
+.login-box h1 { margin: 0 0 8px; }
+.login-box p { margin: 0 0 14px; }
+.login-note:empty, .login-error:empty { display: none; }
+.login-note { color: var(--accent-2); }
+.login-error { color: var(--over); }
+.login-skip { display: block; margin: 16px auto 0; text-align: center; }

@@ -1,6 +1,7 @@
 /* Тарелка — подсчёт калорий и белка.
-   Все данные хранятся только в этом браузере (localStorage).
-   В интернет уходят только цифры штрихкода — в открытую базу Open Food Facts. */
+   Данные хранятся в этом браузере (localStorage) и, после входа, в облаке Supabase —
+   у каждого человека своя строка, чужие не видны. Без входа — только в браузере.
+   Кроме облака в интернет уходят только цифры штрихкода — в открытую базу Open Food Facts. */
 'use strict';
 
 const STORE_KEY = 'tarelka.v1';
@@ -66,7 +67,192 @@ function normalize(d) {
   return s;
 }
 let state = load();
-function save() { localStorage.setItem(STORE_KEY, JSON.stringify(state)); }
+function saveLocal() { localStorage.setItem(STORE_KEY, JSON.stringify(state)); }
+function save() { saveLocal(); cloudChanged(); }
+const isEmptyState = s => !s.products.length && !Object.keys(s.entries).length && !Object.keys(s.weights).length;
+
+/* ---------- облако (Supabase): вход по почте и паролю, данные — одна строка на человека ----------
+   Ключ ниже — публичный (publishable): он рассчитан на открытый код. Чужие данные защищает
+   правило базы «каждый видит только свою строку». Секретного ключа в коде нет и быть не должно. */
+const CLOUD_URL = 'https://yzvszeifevnrflisicec.supabase.co';
+const CLOUD_KEY = 'sb_publishable__HLKanAJyoL6-KZ866Zq2A_39B5eORr';
+const CLOUD_META = 'tarelka.cloud';
+let cloud = {};
+try { cloud = JSON.parse(localStorage.getItem(CLOUD_META)) || {}; } catch (_) {}
+let cloudState = 'idle';   // idle | busy | offline | error
+let cloudError = '';
+let cloudTimer = null, cloudRetry = null, cloudChain = Promise.resolve();
+const saveCloudMeta = () => localStorage.setItem(CLOUD_META, JSON.stringify(cloud));
+const loggedIn = () => !!(cloud.session && cloud.session.refresh_token);
+
+function takeSession(j) {
+  cloud.session = {
+    access_token: j.access_token, refresh_token: j.refresh_token,
+    expires_at: (j.expires_at ? j.expires_at * 1000 : Date.now() + (j.expires_in || 3600) * 1000),
+    user_id: j.user && j.user.id, email: j.user && j.user.email,
+  };
+  saveCloudMeta();
+}
+async function authCall(grant, body) {
+  const r = await fetch(`${CLOUD_URL}/auth/v1/token?grant_type=${grant}`, {
+    method: 'POST', headers: { apikey: CLOUD_KEY, 'Content-Type': 'application/json' }, body: JSON.stringify(body),
+  });
+  const j = await r.json().catch(() => ({}));
+  if (!r.ok) { const e = new Error(j.error_code || j.msg || j.error_description || 'auth'); e.status = r.status; throw e; }
+  return j;
+}
+async function accessToken() {
+  const s = cloud.session;
+  if (s.access_token && s.expires_at - Date.now() > 60000) return s.access_token;
+  try {
+    takeSession(await authCall('refresh_token', { refresh_token: s.refresh_token }));
+  } catch (e) {
+    // Вход протух или отозван — просим войти заново (данные в телефоне при этом остаются).
+    if (e.status === 400 || e.status === 401) { cloud.session = null; saveCloudMeta(); showLogin(true); }
+    throw e;
+  }
+  return cloud.session.access_token;
+}
+async function rest(path, opts = {}) {
+  const r = await fetch(`${CLOUD_URL}/rest/v1/${path}`, {
+    ...opts,
+    headers: { apikey: CLOUD_KEY, Authorization: 'Bearer ' + await accessToken(), 'Content-Type': 'application/json', ...(opts.headers || {}) },
+  });
+  if (!r.ok) { const t = await r.text().catch(() => ''); const e = new Error(`${r.status} ${t.slice(0, 120)}`); e.status = r.status; throw e; }
+  return r;
+}
+async function pullRow() {
+  const r = await rest(`tarelka_data?select=data,updated_at&user_id=eq.${cloud.session.user_id}`);
+  const rows = await r.json();
+  return rows[0] || null;
+}
+async function pushRow() {
+  const changedAt = cloud.changedAt || Date.now();
+  await rest('tarelka_data', {
+    method: 'POST', headers: { Prefer: 'resolution=merge-duplicates,return=minimal' },
+    body: JSON.stringify({ user_id: cloud.session.user_id, data: state, updated_at: new Date(changedAt).toISOString() }),
+  });
+  if (cloud.changedAt === changedAt || !cloud.changedAt) cloud.dirty = false;
+  cloud.syncedAt = Date.now(); cloud.syncedUser = cloud.session.user_id; saveCloudMeta();
+}
+function applyRemote(row, note) {
+  const data = normalize(row.data);
+  cloud.dirty = false; cloud.changedAt = Date.parse(row.updated_at) || Date.now();
+  cloud.syncedAt = Date.now(); cloud.syncedUser = cloud.session.user_id; saveCloudMeta();
+  if (JSON.stringify(data) === JSON.stringify(state)) return;
+  if (!$('#sheet').hidden) closeSheet();
+  state = data; saveLocal(); renderAll();
+  if (note) toast(note);
+}
+/* Главная сверка: что новее — облако или телефон. */
+async function syncNow() {
+  if (!loggedIn()) return;
+  const row = await pullRow();
+  const me = cloud.session.user_id;
+  if (!row) { await pushRow(); return; }                       // в облаке пусто — отправляем своё
+  if (cloud.syncedUser !== me) {                               // первый вход на этом устройстве
+    if (isEmptyState(state)) { applyRemote(row); return; }
+    const remote = normalize(row.data);
+    // В облаке пусто (например, вход сначала был с другого устройства) — без вопросов берём данные этого устройства.
+    if (isEmptyState(remote)) { cloud.dirty = true; cloud.changedAt = Date.now(); await pushRow(); return; }
+    const takeCloud = confirm(
+      `В облаке уже есть ваши данные (продуктов и блюд: ${remote.products.length}, дней с едой: ${Object.keys(remote.entries).length}).\n` +
+      `На этом устройстве тоже есть данные (продуктов и блюд: ${state.products.length}, дней с едой: ${Object.keys(state.entries).length}).\n\n` +
+      `ОК — взять данные из облака (данные этого устройства заменятся).\nОтмена — оставить данные этого устройства (они заменят облачные).`);
+    if (takeCloud) applyRemote(row, 'Данные взяты из облака'); else { cloud.dirty = true; cloud.changedAt = Date.now(); await pushRow(); }
+    return;
+  }
+  const remoteAt = Date.parse(row.updated_at) || 0;
+  if (!cloud.dirty) { applyRemote(row, 'Подтянуты свежие данные из облака'); return; }
+  if (remoteAt > (cloud.changedAt || 0)) applyRemote(row, 'В облаке были более свежие данные — взяты они');
+  else await pushRow();
+}
+function runCloud(job) {
+  if (!loggedIn()) return Promise.resolve();
+  if (!navigator.onLine) { cloudState = 'offline'; renderCloud(); return Promise.resolve(); }
+  cloudChain = cloudChain.then(async () => {
+    cloudState = 'busy'; renderCloud();
+    try { await job(); cloudState = 'idle'; cloudError = ''; clearTimeout(cloudRetry); }
+    catch (e) {
+      console.warn('Облако:', e);
+      cloudState = navigator.onLine ? 'error' : 'offline';
+      cloudError = String(e.message || e);
+      clearTimeout(cloudRetry); cloudRetry = setTimeout(() => runCloud(syncNow), 30000);
+    }
+    renderCloud();
+  });
+  return cloudChain;
+}
+function cloudChanged() {
+  cloud.dirty = true; cloud.changedAt = Date.now(); saveCloudMeta();
+  if (!loggedIn()) return;
+  clearTimeout(cloudTimer);
+  cloudTimer = setTimeout(() => runCloud(syncNow), 1200);
+  renderCloud();
+}
+function agoText(t) {
+  const s = Math.round((Date.now() - t) / 1000);
+  if (s < 60) return 'только что';
+  if (s < 3600) return `${Math.round(s / 60)} мин назад`;
+  if (s < 86400) return `${Math.round(s / 3600)} ч назад`;
+  return new Date(t).toLocaleString('ru-RU', { day: 'numeric', month: 'long', hour: '2-digit', minute: '2-digit' });
+}
+function renderCloud() {
+  const box = $('#cloud-status'); if (!box) return;
+  $('#cloud-in').hidden = !loggedIn(); $('#cloud-out').hidden = loggedIn();
+  if (!loggedIn()) return;
+  $('#cloud-email').textContent = cloud.session.email || '';
+  let text;
+  if (cloudState === 'busy') text = 'Сохраняю в облако…';
+  else if (cloudState === 'offline') text = cloud.dirty ? 'Нет интернета: изменения сохранены в телефоне и уйдут в облако, когда он появится' : 'Нет интернета';
+  else if (cloudState === 'error') text = 'Не получилось связаться с облаком — повторю сам через полминуты. Данные в телефоне целы.';
+  else if (cloud.dirty) text = 'Есть изменения — сейчас уйдут в облако';
+  else text = cloud.syncedAt ? `Сохранено в облаке: ${agoText(cloud.syncedAt)}` : 'Ещё не сохранялось';
+  box.textContent = text;
+  box.classList.toggle('is-warn', cloudState === 'error' || cloudState === 'offline');
+}
+
+/* Экран входа */
+function showLogin(expired) {
+  $('#login').hidden = false;
+  $('#login-note').textContent = expired ? 'Вход устарел — войдите ещё раз. Данные в телефоне на месте.' : '';
+  $('#login-error').textContent = '';
+}
+function hideLogin() { $('#login').hidden = true; }
+async function doLogin(e) {
+  e.preventDefault();
+  const email = $('#login-email').value.trim(), password = $('#login-password').value;
+  const btn = $('#login-submit'), err = $('#login-error');
+  if (!email || !password) { err.textContent = 'Впишите почту и пароль'; return; }
+  if (!navigator.onLine) { err.textContent = 'Нет интернета — войти не получится. Можно пока пользоваться без входа.'; return; }
+  btn.disabled = true; btn.textContent = 'Вхожу…'; err.textContent = '';
+  try {
+    const prevUser = cloud.syncedUser;
+    takeSession(await authCall('password', { email, password }));
+    // На устройстве были данные другого человека — не смешиваем их с этим аккаунтом.
+    if (prevUser && prevUser !== cloud.session.user_id) { state = emptyState(); saveLocal(); renderAll(); }
+    cloud.skip = false; saveCloudMeta();
+    $('#login-password').value = '';
+    hideLogin();
+    await runCloud(syncNow);
+    toast('Вы вошли — данные сохраняются в облаке');
+  } catch (ex) {
+    err.textContent = ex.status === 400 ? 'Неверная почта или пароль' : 'Не получилось связаться с облаком. Проверьте интернет и попробуйте ещё раз.';
+  } finally { btn.disabled = false; btn.textContent = 'Войти'; }
+}
+async function doLogout() {
+  if (cloud.dirty && loggedIn()) await runCloud(syncNow);
+  const msg = cloud.dirty
+    ? 'Не все изменения успели уйти в облако (нет связи). Если выйти сейчас, они пропадут. Всё равно выйти?'
+    : 'Выйти? Данные с этого устройства уберутся, в облаке они останутся — вернутся при следующем входе.';
+  if (!confirm(msg)) return;
+  const tok = cloud.session && cloud.session.access_token;
+  if (tok) fetch(`${CLOUD_URL}/auth/v1/logout`, { method: 'POST', headers: { apikey: CLOUD_KEY, Authorization: 'Bearer ' + tok } }).catch(() => {});
+  cloud = {}; saveCloudMeta();
+  state = emptyState(); saveLocal();
+  if (!$('#sheet').hidden) closeSheet();
+  renderAll(); renderCloud(); show('day'); showLogin();
+}
 /* Свёрнутые приёмы пищи (Завтрак, Обед…) — отдельно от данных, в копию не попадает. */
 const FOLD_KEY = 'tarelka.folded';
 let folded = new Set();
@@ -1268,6 +1454,7 @@ function renderWeightChart() {
 
 /* ---------- экран «Настройки» ---------- */
 function renderSettings() {
+  renderCloud();
   $('#goal-kcal').value = state.goals.kcal;
   $('#goal-protein').value = state.goals.protein;
   $('#goal-weight').value = state.goals.weight ? inputNum(state.goals.weight) : '';
@@ -1344,11 +1531,21 @@ $('#import-btn').addEventListener('click', () => $('#import-file').click());
 $('#import-file').addEventListener('change', e => { const f = e.target.files[0]; if (f) importData(f); e.target.value = ''; });
 let lastToday = todayKey();
 document.addEventListener('visibilitychange', () => {
+  if (document.visibilityState === 'visible') runCloud(syncNow);
   if (document.visibilityState === 'visible' && todayKey() !== lastToday) {
     if (currentDay === lastToday) currentDay = todayKey();
     lastToday = todayKey(); renderDay(); $('#weight-date').value = ''; renderStats();
   }
 });
 
+$('#login-form').addEventListener('submit', doLogin);
+$('#login-skip').addEventListener('click', () => { cloud.skip = true; saveCloudMeta(); hideLogin(); renderCloud(); });
+$('#cloud-login').addEventListener('click', () => showLogin());
+$('#cloud-logout').addEventListener('click', doLogout);
+window.addEventListener('online', () => runCloud(syncNow));
+window.addEventListener('offline', () => { if (loggedIn()) { cloudState = 'offline'; renderCloud(); } });
+
 drawSprites();
 renderAll();
+if (loggedIn()) runCloud(syncNow);
+else if (!cloud.skip) showLogin();

@@ -144,9 +144,23 @@
       <button class="btn btn-primary" type="submit">Сохранить цели</button>
     </form>
 
+    <div class="panel" id="cloud-panel">
+      <h2>Облако</h2>
+      <div id="cloud-in" hidden>
+        <p>Вы вошли как <b id="cloud-email"></b></p>
+        <p class="cloud-status" id="cloud-status" role="status"></p>
+        <p class="muted">Данные сохраняются в облаке сами и одинаковы на всех устройствах, где вы вошли.</p>
+        <button class="btn" id="cloud-logout">Выйти</button>
+      </div>
+      <div id="cloud-out">
+        <p class="muted">Вход не выполнен: данные хранятся только в этом браузере. Войдите, чтобы они сохранялись в облаке.</p>
+        <button class="btn btn-primary" id="cloud-login">Войти</button>
+      </div>
+    </div>
+
     <div class="panel">
       <h2>Копия данных</h2>
-      <p class="muted">Данные хранятся только в этом браузере. Время от времени скачивайте копию: из неё всё можно вернуть на этом или другом устройстве.</p>
+      <p class="muted">Запасная страховка: файл со всеми данными. Из него всё можно вернуть на этом или другом устройстве.</p>
       <div class="row-btns">
         <button class="btn" id="export-btn">Скачать копию данных</button>
         <button class="btn" id="import-btn">Загрузить копию</button>
@@ -176,6 +190,26 @@
 </div>
 
 <div class="toast" id="toast" role="status" aria-live="polite"></div>
+
+<!-- Вход в облако -->
+<div class="login" id="login" hidden>
+  <form class="panel login-box" id="login-form" autocomplete="on">
+    <h1>Тарелка</h1>
+    <p class="muted">Войдите, чтобы данные сохранялись в облаке и не потерялись.</p>
+    <p class="login-note" id="login-note"></p>
+    <label class="field">
+      <span>Почта</span>
+      <input type="email" id="login-email" autocomplete="username" inputmode="email" autocapitalize="off" spellcheck="false" required>
+    </label>
+    <label class="field">
+      <span>Пароль</span>
+      <input type="password" id="login-password" autocomplete="current-password" required>
+    </label>
+    <p class="login-error" id="login-error" role="alert"></p>
+    <button class="btn btn-primary btn-wide" type="submit" id="login-submit">Войти</button>
+    <button class="link-btn login-skip" type="button" id="login-skip">Пока без входа (данные только на этом устройстве)</button>
+  </form>
+</div>
 
 <!-- Сканер штрихкодов для Safari (там нет своего): barcode-detector 3.2.5 + zxing-wasm 3.1.8, MIT, проверены 08.12.2026.
      Файл-распознаватель берём из своей папки vendor/, а не из интернета. -->
