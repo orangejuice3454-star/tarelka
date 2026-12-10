@@ -249,7 +249,7 @@ async function doLogout() {
     : 'Выйти? Данные с этого устройства уберутся, в облаке они останутся — вернутся при следующем входе.';
   if (!confirm(msg)) return;
   const tok = cloud.session && cloud.session.access_token;
-  if (tok) fetch(`${CLOUD_URL}/auth/v1/logout`, { method: 'POST', headers: { apikey: CLOUD_KEY, Authorization: 'Bearer ' + tok } }).catch(() => {});
+  if (tok) fetch(`${CLOUD_URL}/auth/v1/logout?scope=local`, { method: 'POST', headers: { apikey: CLOUD_KEY, Authorization: 'Bearer ' + tok } }).catch(() => {});
   cloud = {}; saveCloudMeta();
   state = emptyState(); saveLocal();
   if (!$('#sheet').hidden) closeSheet();
