@@ -221,7 +221,9 @@ function showLogin(expired) {
 function hideLogin() { $('#login').hidden = true; }
 async function doLogin(e) {
   e.preventDefault();
-  const email = $('#login-email').value.trim(), password = $('#login-password').value;
+  // При вставке из заметок/почты часто прилипают пробел, перенос строки или невидимые символы — убираем их.
+  const clean = v => v.replace(/[\u200B-\u200D\u2060\uFEFF]/g, '').replace(/\u00A0/g, ' ').trim();
+  const email = clean($('#login-email').value), password = clean($('#login-password').value);
   const btn = $('#login-submit'), err = $('#login-error');
   if (!email || !password) { err.textContent = 'Впишите почту и пароль'; return; }
   if (!navigator.onLine) { err.textContent = 'Нет интернета — войти не получится. Можно пока пользоваться без входа.'; return; }
