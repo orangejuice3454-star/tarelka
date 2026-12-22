@@ -391,6 +391,7 @@ h2 { font-size: 18px; color: var(--accent); }
 .wc-ax { fill: var(--muted); font: 20px var(--font); }
 .wc-goal { stroke: var(--accent-dark); stroke-width: 3; stroke-dasharray: 10 8; }
 .wc-goal-t { fill: var(--accent-2); font: 20px var(--font); }
+.wc-goal-bg { fill: #0C0C0C; }
 .wc-line { fill: none; stroke: var(--accent); stroke-width: 4; stroke-linejoin: miter; }
 .wc-dot { fill: var(--accent-2); stroke: #000; stroke-width: 2; }
 .wc-last { fill: var(--text); font: 800 24px var(--font); }

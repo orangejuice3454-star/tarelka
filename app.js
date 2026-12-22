@@ -1425,9 +1425,10 @@ function renderWeightChart() {
   for (let g = Math.ceil(lo / step) * step; g <= hi; g += step) {
     svg += `<line x1="${L}" x2="${W - R}" y1="${y(g)}" y2="${y(g)}" class="wc-grid"/><text x="${L - 10}" y="${y(g) + 7}" text-anchor="end" class="wc-ax">${fmt1(g)}</text>`;
   }
-  if (goal) svg += `<line x1="${L}" x2="${W - R}" y1="${y(goal)}" y2="${y(goal)}" class="wc-goal"/><text x="${W - R}" y="${y(goal) - 8}" text-anchor="end" class="wc-goal-t">цель ${fmt1(goal)}</text>`;
   svg += `<text x="${L}" y="${H - 8}" class="wc-ax">${shortDate(from)}</text><text x="${W - R}" y="${H - 8}" text-anchor="end" class="wc-ax">${shortDate(today)}</text>`;
   if (pts.length > 1) svg += `<polyline class="wc-line" points="${pts.map(p => `${x(p.k)},${y(p.v)}`).join(' ')}"/>`;
+  // линия цели — поверх линии веса (иначе вес её закрывает, когда опускается ниже цели), но под точками
+  if (goal) svg += `<line x1="${L}" x2="${W - R}" y1="${y(goal)}" y2="${y(goal)}" class="wc-goal"/>`;
   const sz = pts.length > 45 ? 6 : 10;
   for (const p of pts) svg += `<rect class="wc-dot" x="${x(p.k) - sz / 2}" y="${y(p.v) - sz / 2}" width="${sz}" height="${sz}"><title>${shortDate(p.k)}: ${fmt1(p.v)} кг</title></rect>`;
   // подпись текущего веса — на тёмной плашке; над точкой, а если линия приходит сверху или мало места — под ней
@@ -1445,12 +1446,39 @@ function renderWeightChart() {
       if (inBox(ax, ay)) n++;
       if (i) { const bx2 = x(pts[i - 1].k), by2 = y(pts[i - 1].v); if (inBox((ax + bx2) / 2, (ay + by2) / 2)) n++; }
     }
+    if (goal && y(goal) >= by - 4 && y(goal) <= by + bh + 4) n += 2;   // не класть плашку на линию цели
     return n;
   };
   const up = py - 14 - bh, down = py + 14;
-  const hu = hits(up) + (prev && prev.v > lp.v ? 1 : 0), hd = hits(down);
-  const by = hd < hu ? down : up;
+  // варианты: над точкой, под точкой, а если рядом линия цели — целиком над ней или под ней
+  const cands = [[up, hits(up) + (prev && prev.v > lp.v ? 1 : 0)], [down, hits(down)]];
+  if (goal) { const gy0 = y(goal); cands.push([gy0 - 10 - bh, hits(gy0 - 10 - bh) + 0.5], [gy0 + 10, hits(gy0 + 10) + 0.5]); }
+  const by = cands.reduce((a, b) => (b[1] < a[1] ? b : a))[0];
   svg += `<rect class="wc-last-bg" x="${bx}" y="${by}" width="${bw}" height="${bh}"/><text x="${bx + bw / 2}" y="${by + 24}" text-anchor="middle" class="wc-last">${txt}</text>`;
+  // подпись цели — на тёмной плашке, в том углу у линии цели, где нет точек, линии веса и плашки текущего веса
+  if (goal) {
+    const gt = `цель ${fmt1(goal)}`, gw = gt.length * 12 + 12, gh = 26, gy = y(goal);
+    const busy = (rx, ry) => {
+      if (ry < 2 || ry + gh > H - B + 8) return 1e6;
+      const inBox = (qx, qy, m) => qx >= rx - m && qx <= rx + gw + m && qy >= ry - m && qy <= ry + gh + m;
+      let n = 0;
+      for (let i = 0; i < pts.length; i++) {
+        const ax = x(pts[i].k), ay = y(pts[i].v);
+        if (inBox(ax, ay, 8)) n += 2;
+        if (i) for (let t = 1; t < 8; t++) {           // отрезок линии веса — по нескольким точкам на нём
+          const qx = ax + (x(pts[i - 1].k) - ax) * t / 8, qy = ay + (y(pts[i - 1].v) - ay) * t / 8;
+          if (inBox(qx, qy, 4)) { n++; break; }
+        }
+      }
+      if (rx < bx + bw + 6 && rx + gw > bx - 6 && ry < by + bh + 6 && ry + gh > by - 6) n += 5;
+      return n;
+    };
+    const spots = [[W - R - gw, gy - 6 - gh], [W - R - gw, gy + 6], [L + 4, gy - 6 - gh], [L + 4, gy + 6]];
+    let best = spots[0], bestN = busy(...spots[0]);
+    for (const sp of spots.slice(1)) { const n = busy(...sp); if (n < bestN) { best = sp; bestN = n; } }
+    const [gx, gyy] = best;
+    svg += `<rect class="wc-goal-bg" x="${gx}" y="${gyy}" width="${gw}" height="${gh}"/><text x="${gx + gw / 2}" y="${gyy + 19}" text-anchor="middle" class="wc-goal-t">${gt}</text>`;
+  }
   box.innerHTML = `<svg viewBox="0 0 ${W} ${H}" role="img" aria-label="Изменение веса: ${pts.length} записей, последняя ${fmt1(lp.v)} кг">${svg}</svg>`;
 }
 
