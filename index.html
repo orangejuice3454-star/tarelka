@@ -222,8 +222,25 @@
 <script src="spravochnik.js"></script>
 <script src="app.js"></script>
 <script>
+  /* Обновление: при открытии и при каждом возвращении в приложение спрашиваем, нет ли новой версии.
+     Новая версия встала — перезагружаемся на неё (если человек как раз что-то печатает — когда свернёт приложение). */
   if ('serviceWorker' in navigator) {
-    window.addEventListener('load', () => navigator.serviceWorker.register('sw.js'));
+    let hadSW = !!navigator.serviceWorker.controller;
+    let reloading = false, pending = false;
+    const typing = () => { const a = document.activeElement; return a && /^(INPUT|TEXTAREA|SELECT)$/.test(a.tagName) && a.value; };
+    const reload = () => { if (reloading) return; reloading = true; location.reload(); };
+    navigator.serviceWorker.addEventListener('controllerchange', () => {
+      if (!hadSW) { hadSW = true; return; }     // первая установка — перезагружать незачем
+      if (typing()) pending = true; else reload();
+    });
+    window.addEventListener('load', () => {
+      navigator.serviceWorker.register('sw.js', { updateViaCache: 'none' }).then(reg => {
+        document.addEventListener('visibilitychange', () => {
+          if (document.visibilityState === 'visible') reg.update().catch(() => {});
+          else if (pending) reload();
+        });
+      });
+    });
   }
 </script>
 </body>
