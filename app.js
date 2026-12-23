@@ -739,25 +739,15 @@ function openAdd(meal, pre = {}) {
   const portionLabel = h('span', {});
   const portionField = h('label', { class: 'field' }, portionLabel, portion);
   const keep = h('input', { type: 'checkbox' });
-  const keepText = h('span', {});
-  const keepRow = h('label', { class: 'check' }, keep, keepText);
-  let keepMode = null; // 'new' — продукта нет в базе; 'update' — есть, но цифры другие
+  const keepRow = h('label', { class: 'check' }, keep, 'Запомнить в «Моих продуктах»');
   const baseMatch = () => picked || state.products.find(p => norm(p.name) === norm(name.value)) || null;
   // поля показывают цифры с точностью до десятых — сравниваем так же
   const same = (a, b) => Math.abs((a || 0) - (b || 0)) < 0.05;
+  // галочка — только для нового продукта; сохранённые продукты и блюда правятся лишь в своих вкладках
   const syncKeep = () => {
-    const base = baseMatch();
-    const po = portion.value.trim() ? num(portion.value) : null;
-    let mode = null;
-    if (!base) mode = name.value.trim() ? 'new' : null;
-    else if (base.dish) mode = null; // блюдо правится через состав во вкладке «Блюда»
-    else if (!same(num(kcal.value), base.kcal) || !same(num(prot.value), base.protein) || !same(po || 0, base.portion || 0)) mode = 'update';
-    if (mode !== keepMode) {
-      keepMode = mode;
-      keep.checked = mode === 'update';
-      keepText.textContent = mode === 'update' ? 'Поменять цифры и в «Моих продуктах»' : 'Запомнить в «Моих продуктах»';
-    }
-    keepRow.hidden = !mode;
+    const isNew = !!name.value.trim() && !baseMatch();
+    if (!isNew) keep.checked = false;
+    keepRow.hidden = !isNew;
   };
 
   const upd = () => {
@@ -826,14 +816,14 @@ function openAdd(meal, pre = {}) {
     // в «Мои продукты» — только если отмечена галочка
     syncKeep();
     let prod = baseMatch();
-    // цифры не меняли — берём точные значения из «Моих продуктов» (без округления до десятых)
-    const exact = prod && keepMode !== 'update';
+    // цифры не меняли — берём точные значения из «Моих продуктов» (без округления до десятых);
+    // поменяли — они идут только в эту запись, сохранённый продукт или блюдо не трогаем
+    const exact = prod && same(k, prod.kcal) && same(pr, prod.protein);
     const kk = exact ? prod.kcal : k, pp = exact ? prod.protein : pr;
     const data = { name: n, kcal: k, protein: pr, portion: po, unit, avg };
     let saved = '';
     if (prod) {
-      if (keepMode === 'update' && keep.checked) { Object.assign(prod, data); saved = ', цифры в «Моих продуктах» обновлены'; }
-      if (barcode && !prod.barcode && !state.products.some(p => p.barcode === barcode)) prod.barcode = barcode;
+      if (exact && barcode && !prod.barcode && !state.products.some(p => p.barcode === barcode)) prod.barcode = barcode;
     } else if (keep.checked) {
       if (barcode && state.products.some(p => p.barcode === barcode)) barcode = '';
       prod = { id: uid(), ...data, barcode };
@@ -1074,11 +1064,9 @@ function findEntry(id) { return (state.entries[currentDay] || []).find(e => e.id
 function openEntry(id) {
   const e = findEntry(id);
   if (!e) return;
-  const prod = state.products.find(p => p.id === e.productId);
   const grams = h('input', { type: 'text', inputmode: 'decimal', value: inputNum(e.grams), autofocus: true });
   const kcal = h('input', { type: 'text', inputmode: 'decimal', value: inputNum(e.kcal) });
   const prot = h('input', { type: 'text', inputmode: 'decimal', value: inputNum(e.protein) });
-  const alsoProduct = h('input', { type: 'checkbox', checked: true });
   const calc = h('div', { class: 'calc' });
   const err = h('p', { class: 'error', hidden: true });
   const upd = () => { calc.textContent = calcText({ kcal: num(kcal.value), protein: num(prot.value) }, num(grams.value)); };
@@ -1092,7 +1080,6 @@ function openEntry(id) {
     const changed = k !== e.kcal || pr !== e.protein;
     if (changed) e.avg = false;
     e.grams = g; e.kcal = k; e.protein = pr;
-    if (changed && prod && alsoProduct.checked) { prod.kcal = k; prod.protein = pr; prod.avg = false; }
     save(); closeSheet(); renderDay(); toast('Запись сохранена');
   };
   const del = () => deleteEntry(id);
@@ -1104,7 +1091,6 @@ function openEntry(id) {
       h('label', { class: 'field' }, h('span', {}, 'Ккал на 100 г'), kcal),
       h('label', { class: 'field' }, h('span', {}, 'Белок на 100 г'), prot),
     ),
-    prod ? h('label', { class: 'check' }, alsoProduct, 'Поменять эти цифры и в «Моих продуктах»') : null,
     calc, err,
     h('div', { class: 'sheet-actions' },
       h('button', { class: 'btn btn-danger', onclick: del }, 'Удалить запись'),
